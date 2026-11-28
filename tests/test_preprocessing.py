@@ -537,6 +537,35 @@ def test_combined_preprocessing_lonlat_dim_order():
     )
 
 
+def test_combined_preprocessing_1d_bounds_dim_order():
+    """1d lon/lat bounds are broadcast in `parse_lon_lat_bounds`, which has the same dim order issue"""
+    lat = np.arange(-89.375, 90, 1.25)
+    lon = np.arange(0.9375, 360, 1.875)
+    lon_bnds = np.stack([lon - 0.9375, lon + 0.9375], axis=-1)
+    lat_bnds = np.stack([lat - 0.625, lat + 0.625], axis=-1)
+    ds = xr.Dataset(
+        {"ts": (("lat", "lon"), np.zeros((lat.size, lon.size)))},
+        coords={
+            "lat": lat,
+            "lon": lon,
+            "lon_bnds": (("lon", "bnds"), lon_bnds),
+            "lat_bnds": (("lat", "bnds"), lat_bnds),
+        },
+        attrs={"source_id": "dummy", "experiment_id": "historical"},
+    )
+    ds_pp = combined_preprocessing(ds)
+
+    shape = (2, lat.size, lon.size)
+    assert ds_pp.lon_bounds.dims == ("bnds", "y", "x")
+    assert ds_pp.lat_bounds.dims == ("bnds", "y", "x")
+    np.testing.assert_array_equal(
+        ds_pp.lon_bounds.values, np.broadcast_to(lon_bnds.T[:, None, :], shape)
+    )
+    np.testing.assert_array_equal(
+        ds_pp.lat_bounds.values, np.broadcast_to(lat_bnds.T[:, :, None], shape)
+    )
+
+
 RENAME_DICT = cmip6_renaming_dict()
 X_DIM_NAMES = ["x"] + RENAME_DICT["x"]
 Y_DIM_NAMES = ["y"] + RENAME_DICT["y"]
