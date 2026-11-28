@@ -134,7 +134,8 @@ def broadcast_lonlat(ds, verbose=True):
     if len(ds["lat"].dims) < 2:
         ds.coords["lat"] = xr.ones_like(ds["lon"]) * ds["lat"]
 
-    return ds
+    # the broadcast above yields (x, y), so reorder lon/lat and data to (y, x)
+    return ds.transpose(..., "y", "x")
 
 
 def _interp_nominal_lon(lon_1d: np.ndarray) -> np.ndarray:
