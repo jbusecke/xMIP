@@ -17,4 +17,5 @@ dependencies:
   - pint-xarray>=0.2.1
   - pytest-cov
   - pytest-xdist
+  - hypothesis
   - codecov
