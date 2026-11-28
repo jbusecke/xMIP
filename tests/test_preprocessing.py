@@ -3,6 +3,8 @@ import itertools
 import numpy as np
 import pytest
 import xarray as xr
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from xmip.postprocessing import EXACT_ATTRS
 from xmip.preprocessing import (
@@ -533,6 +535,111 @@ def test_combined_preprocessing_lonlat_dim_order():
     np.testing.assert_array_equal(
         ds_pp.lat.values, np.broadcast_to(lat[:, None], shape)
     )
+
+
+RENAME_DICT = cmip6_renaming_dict()
+X_DIM_NAMES = ["x"] + RENAME_DICT["x"]
+Y_DIM_NAMES = ["y"] + RENAME_DICT["y"]
+LON_NAMES = ["lon"] + RENAME_DICT["lon"]
+LAT_NAMES = ["lat"] + RENAME_DICT["lat"]
+EXTRA_DIM_NAMES = ["time", "lev", "member_id"]
+
+
+@st.composite
+def lonlat_layouts(draw):
+    """Draws a dataset with 1d or 2d lon/lat in odd layouts, and the expected values."""
+    layout = draw(st.sampled_from(["1d", "2d"]))
+    nx = draw(st.integers(2, 6))
+    ny = draw(st.integers(2, 6))
+    if layout == "1d":
+        xdim = draw(st.sampled_from(LON_NAMES))
+        ydim = draw(st.sampled_from(LAT_NAMES))
+    else:
+        xdim = draw(st.sampled_from(X_DIM_NAMES))
+        ydim = draw(st.sampled_from(Y_DIM_NAMES))
+
+    if draw(st.booleans()):
+        lon = draw(st.integers(0, 180)) + 10.0 * np.arange(nx)
+    else:
+        lon = draw(st.integers(-180, 0)) + 10.0 * np.arange(nx)
+    lat = draw(st.integers(-90, 0)) + 10.0 * np.arange(ny)
+    if draw(st.booleans()):
+        lat = lat[::-1]
+
+    coords = {}
+    if layout == "1d":
+        truth_lon = np.broadcast_to(lon[None, :], (ny, nx))
+        truth_lat = np.broadcast_to(lat[:, None], (ny, nx))
+        coords = {xdim: lon, ydim: lat}
+    else:
+        # values vary along both axes, so a transposition shows up in the values
+        truth_lon = lon[None, :] + 0.5 * np.arange(ny)[:, None]
+        truth_lat = lat[:, None] + 0.25 * np.arange(nx)[None, :]
+        coords = {xdim: np.arange(nx), ydim: np.arange(ny)}
+        for co_name, co_truth, co_names in [
+            ("lon", truth_lon, LON_NAMES),
+            ("lat", truth_lat, LAT_NAMES),
+        ]:
+            co_dims = draw(st.sampled_from([(xdim, ydim), (ydim, xdim)]))
+            values = co_truth if co_dims[0] == ydim else co_truth.T
+            coords[draw(st.sampled_from(co_names))] = (co_dims, values)
+
+    sizes = {ed: draw(st.integers(1, 3)) for ed in EXTRA_DIM_NAMES}
+    data_vars = {}
+    truth_data = {}
+    for vi in range(draw(st.integers(1, 2))):
+        extras = draw(
+            st.lists(st.sampled_from(EXTRA_DIM_NAMES), unique=True, max_size=3)
+        )
+        dims = tuple(draw(st.permutations([xdim, ydim, *extras])))
+        shape = tuple(
+            nx if di == xdim else ny if di == ydim else sizes[di] for di in dims
+        )
+        arr = np.arange(np.prod(shape), dtype=float).reshape(shape) + 1000 * vi
+        data_vars[f"var{vi}"] = (dims, arr)
+        truth_data[f"var{vi}"] = (dims, arr)
+
+    ds = xr.Dataset(
+        data_vars,
+        coords=coords,
+        attrs={"source_id": "dummy", "experiment_id": "historical"},
+    )
+    return {
+        "ds": ds,
+        "xdim": xdim,
+        "ydim": ydim,
+        "data": truth_data,
+        "lon": truth_lon,
+        "lat": truth_lat,
+    }
+
+
+def _assert_horizontal_dims_last(ds_out, layout, expected_lon):
+    """Data and lon/lat end with (y, x), keep their values and keep the other dims in order."""
+    xdim, ydim = layout["xdim"], layout["ydim"]
+    for name, (dims, arr) in layout["data"].items():
+        extras = [di for di in dims if di not in (xdim, ydim)]
+        assert ds_out[name].dims == (*extras, "y", "x")
+        expected = xr.DataArray(arr, dims=dims).transpose(*extras, ydim, xdim)
+        np.testing.assert_array_equal(ds_out[name].values, expected.values)
+    for co_name, expected in [("lon", expected_lon), ("lat", layout["lat"])]:
+        assert ds_out[co_name].dims == ("y", "x")
+        np.testing.assert_array_equal(ds_out[co_name].values, expected)
+
+
+@settings(max_examples=60, deadline=None)
+@given(layout=lonlat_layouts())
+def test_broadcast_lonlat_dim_order_property(layout):
+    ds_out = broadcast_lonlat(rename_cmip6(layout["ds"]))
+    _assert_horizontal_dims_last(ds_out, layout, layout["lon"])
+
+
+@settings(max_examples=30, deadline=None)
+@given(layout=lonlat_layouts())
+def test_combined_preprocessing_dim_order_property(layout):
+    ds_out = combined_preprocessing(layout["ds"])
+    expected_lon = np.where(layout["lon"] > 0, layout["lon"], 360 + layout["lon"])
+    _assert_horizontal_dims_last(ds_out, layout, expected_lon)
 
 
 # Combination test - involving #
