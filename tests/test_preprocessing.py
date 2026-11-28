@@ -558,8 +558,10 @@ def test_combined_preprocessing_1d_bounds_dim_order():
     shape = (2, lat.size, lon.size)
     assert ds_pp.lon_bounds.dims == ("bnds", "y", "x")
     assert ds_pp.lat_bounds.dims == ("bnds", "y", "x")
+    # `correct_lon` shifts the 0 bound to 360
+    expected_lon_bnds = np.where(lon_bnds > 0, lon_bnds, 360 + lon_bnds)
     np.testing.assert_array_equal(
-        ds_pp.lon_bounds.values, np.broadcast_to(lon_bnds.T[:, None, :], shape)
+        ds_pp.lon_bounds.values, np.broadcast_to(expected_lon_bnds.T[:, None, :], shape)
     )
     np.testing.assert_array_equal(
         ds_pp.lat_bounds.values, np.broadcast_to(lat_bnds.T[:, :, None], shape)

@@ -295,11 +295,15 @@ def parse_lon_lat_bounds(ds):
 
     if "lat_bounds" in ds.variables:
         if "x" not in ds.lat_bounds.dims:
-            ds.coords["lat_bounds"] = ds.coords["lat_bounds"] * xr.ones_like(ds.x)
+            ds.coords["lat_bounds"] = (
+                ds.coords["lat_bounds"] * xr.ones_like(ds.x)
+            ).transpose(..., "y", "x")
 
     if "lon_bounds" in ds.variables:
         if "y" not in ds.lon_bounds.dims:
-            ds.coords["lon_bounds"] = ds.coords["lon_bounds"] * xr.ones_like(ds.y)
+            ds.coords["lon_bounds"] = (
+                ds.coords["lon_bounds"] * xr.ones_like(ds.y)
+            ).transpose(..., "y", "x")
 
     # I am assuming that all bound fields with time were broadcasted in error (except time bounds obviously),
     # and will drop the time dimension.
