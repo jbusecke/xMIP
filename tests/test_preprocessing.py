@@ -509,6 +509,32 @@ def test_fix_metadata():
     assert ds_fixed.attrs["branch_time_in_parent"] == "nonsense"
 
 
+def test_combined_preprocessing_lonlat_dim_order():
+    """Regression test for https://github.com/jbusecke/xMIP/issues/382"""
+    lat = np.arange(-89.375, 90, 1.25)
+    lon = np.arange(0.9375, 360, 1.875)
+    ds = xr.Dataset(
+        {
+            "ts": (
+                ("lat", "lon"),
+                np.broadcast_to(lat[:, None], (lat.size, lon.size)).copy(),
+            )
+        },
+        coords={"lat": lat, "lon": lon},
+        attrs={"source_id": "dummy", "experiment_id": "historical"},
+    )
+    ds_pp = combined_preprocessing(ds)
+
+    shape = (lat.size, lon.size)
+    assert ds_pp.ts.dims == ("y", "x")
+    assert ds_pp.lon.dims == ("y", "x")
+    assert ds_pp.lat.dims == ("y", "x")
+    np.testing.assert_array_equal(ds_pp.lon.values, np.broadcast_to(lon, shape))
+    np.testing.assert_array_equal(
+        ds_pp.lat.values, np.broadcast_to(lat[:, None], shape)
+    )
+
+
 # Combination test - involving #
 @pytest.mark.parametrize("add_coords", [True, False])
 @pytest.mark.parametrize("shift", [0, 10])
