@@ -426,7 +426,7 @@ def test_calculate_drift(trend_years):
             .sel(degree=1)
             .polyfit_coefficients
         )
-        .drop_vars(["x", "y", "degree"])
+        .drop_vars("degree")
         .squeeze()
     )
 
