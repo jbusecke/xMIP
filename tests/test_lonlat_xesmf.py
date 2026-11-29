@@ -10,7 +10,7 @@ import xesmf
 
 from xmip.preprocessing import combined_preprocessing
 
-from .test_lonlat_layouts import XFAIL_382, XFAIL_XY_SOURCE, grid_lonlat, make_layout
+from .test_lonlat_layouts import XFAIL_XY_SOURCE, grid_lonlat, make_layout
 
 ATTRS = {"source_id": "dummy", "experiment_id": "historical"}
 
@@ -27,7 +27,7 @@ def access_grid_ds(field, lat, lon):
 
 @pytest.mark.parametrize(
     "variant",
-    ["raw", pytest.param("xmip", marks=XFAIL_382), "xmip_coords_transposed"],
+    ["raw", "xmip", "xmip_coords_transposed"],
 )
 def test_issue_mre(variant):
     """The MRE of #382, with the raw and the coordinate-only transpose controls."""
@@ -65,7 +65,6 @@ def expected_on_target():
 @pytest.mark.parametrize("data_order", ["yx", "xy"])
 @pytest.mark.parametrize("lat_dir", ["ascending", "descending"])
 @pytest.mark.parametrize("lon_start", [0.9375, -179.0625], ids=["0_360", "-180_180"])
-@XFAIL_382
 def test_periodic_seam_1d_source(lon_start, lat_dir, data_order):
     lat = np.arange(-89.375, 90, 1.25)
     if lat_dir == "descending":

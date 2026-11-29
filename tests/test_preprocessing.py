@@ -92,9 +92,10 @@ def test_broadcast_lonlat():
     ds = xr.DataArray(data, dims=["x", "y"], coords={"x": x, "y": y}).to_dataset(
         name="test"
     )
+    # lon/lat get (y, x), the data keeps its (x, y) order
     expected = ds.copy()
-    expected.coords["lon"] = ds.x * xr.ones_like(ds.y)
-    expected.coords["lat"] = xr.ones_like(ds.x) * ds.y
+    expected.coords["lon"] = (ds.x * xr.ones_like(ds.y)).transpose("y", "x")
+    expected.coords["lat"] = (xr.ones_like(ds.x) * ds.y).transpose("y", "x")
 
     ds_test = broadcast_lonlat(ds)
     xr.testing.assert_identical(expected, ds_test)

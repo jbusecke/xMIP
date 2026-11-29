@@ -26,8 +26,6 @@ def xfail(reason, raises=AssertionError):
     return pytest.mark.xfail(strict=True, raises=raises, reason=reason)
 
 
-XFAIL_382 = xfail("#382: broadcast lon/lat get the dims (x, y)")
-XFAIL_382_BOUNDS = xfail("#382: 1D bounds and their vertices are broadcast to (x, y)")
 XFAIL_XY_SOURCE = xfail("2D lon/lat and bounds with dims (x, y) in the source keep it")
 XFAIL_VERTEX_ORDER = xfail(
     "`maybe_convert_bounds_to_vertex` assumes ascending bounds, "
@@ -359,9 +357,7 @@ def _lonlat_cases(dims_marks):
         for data_order in ["yx", "xy"]:
             for coord_order in ["yx", "xy"] if grid in GRIDS_2D else ["yx"]:
                 marks = []
-                if dims_marks and grid in GRIDS_1D:
-                    marks = [XFAIL_382]
-                elif dims_marks and coord_order == "xy":
+                if dims_marks and coord_order == "xy":
                     marks = [XFAIL_XY_SOURCE]
                 cases.append(
                     pytest.param(
@@ -428,7 +424,7 @@ def test_data_unchanged(grid, data_order):
 @pytest.mark.parametrize(
     "grid, data_order",
     [
-        pytest.param(grid, data_order, marks=XFAIL_382, id=f"{grid}-data_{data_order}")
+        pytest.param(grid, data_order, id=f"{grid}-data_{data_order}")
         for grid in GRIDS_1D
         for data_order in ["yx", "xy"]
     ],
@@ -443,9 +439,7 @@ EXTRA_DIMS = [("time",), ("lev",), ("time", "lev"), ("member_id", "time", "lev")
 
 @pytest.mark.parametrize("data_order", ["yx", "xy"])
 @pytest.mark.parametrize("extra_dims", EXTRA_DIMS, ids="-".join)
-@pytest.mark.parametrize(
-    "grid", [pytest.param("rectilinear_1d", marks=XFAIL_382), "tripolar"]
-)
+@pytest.mark.parametrize("grid", ["rectilinear_1d", "tripolar"])
 def test_lonlat_extra_dims_dims(grid, extra_dims, data_order):
     ds, _ = make_layout(grid=grid, data_order=data_order, extra_dims=extra_dims)
     assert_lonlat_dims(combined_preprocessing(ds))
@@ -519,7 +513,7 @@ def _mixed_layout(one_d):
     return ds, expected
 
 
-@pytest.mark.parametrize("one_d", [pytest.param("lon", marks=XFAIL_382), "lat"])
+@pytest.mark.parametrize("one_d", ["lon", "lat"])
 def test_mixed_1d_2d_lonlat_dims(one_d):
     ds, _ = _mixed_layout(one_d)
     assert_lonlat_dims(combined_preprocessing(ds))
@@ -563,7 +557,7 @@ def test_unstructured_lonlat_kept_1d(bounds):
 @pytest.mark.parametrize(
     "grid, bounds",
     [
-        pytest.param("rectilinear_1d", "bnds_1d", marks=XFAIL_382, id="1d"),
+        pytest.param("rectilinear_1d", "bnds_1d", id="1d"),
         pytest.param("tripolar", "vertex", id="2d"),
     ],
 )
@@ -623,23 +617,16 @@ def _names_id(names):
     return "-".join(f"{v}" for v in names.values())
 
 
-def _names_cases(marks_1d):
-    return [
-        pytest.param(
-            "rectilinear_1d",
-            "bnds_1d",
-            names,
-            marks=marks_1d,
-            id=f"1d-{_names_id(names)}",
-        )
-        for names in NAMES_1D
-    ] + [
-        pytest.param("tripolar", "vertex", names, id=f"2d-{_names_id(names)}")
-        for names in NAMES_2D
-    ]
+NAMES_CASES = [
+    pytest.param("rectilinear_1d", "bnds_1d", names, id=f"1d-{_names_id(names)}")
+    for names in NAMES_1D
+] + [
+    pytest.param("tripolar", "vertex", names, id=f"2d-{_names_id(names)}")
+    for names in NAMES_2D
+]
 
 
-@pytest.mark.parametrize("grid, bounds, names", _names_cases([]))
+@pytest.mark.parametrize("grid, bounds, names", NAMES_CASES)
 def test_renamed_layout_values(grid, bounds, names):
     ds, expected = make_layout(grid=grid, bounds=bounds, **names)
     ds_out = combined_preprocessing(ds)
@@ -648,7 +635,7 @@ def test_renamed_layout_values(grid, bounds, names):
     assert_bounds_values(ds_out, expected)
 
 
-@pytest.mark.parametrize("grid, bounds, names", _names_cases([XFAIL_382]))
+@pytest.mark.parametrize("grid, bounds, names", NAMES_CASES)
 def test_renamed_layout_dims(grid, bounds, names):
     ds, _ = make_layout(grid=grid, bounds=bounds, **names)
     ds_out = combined_preprocessing(ds)
@@ -687,8 +674,6 @@ def _bounds_cases(marks_for):
 
 
 def _bounds_dims_marks(grid, bounds, coord_order, lat_dir):
-    if bounds == "bnds_1d":
-        return [XFAIL_382_BOUNDS]
     if coord_order == "xy":
         return [XFAIL_XY_SOURCE]
     return []
@@ -759,7 +744,6 @@ AXIS_CASES = [
     [
         pytest.param(
             *case,
-            marks=[XFAIL_382_BOUNDS] if case[1] == "bnds_1d" else [],
             id="-".join(case),
         )
         for case in AXIS_CASES

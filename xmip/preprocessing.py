@@ -129,10 +129,13 @@ def broadcast_lonlat(ds, verbose=True):
     if "lat" not in ds.variables:
         ds.coords["lat"] = ds["y"]
 
+    # the broadcast gives (x, y), but periodic regridding needs (y, x) (#382)
     if len(ds["lon"].dims) < 2:
-        ds.coords["lon"] = ds["lon"] * xr.ones_like(ds["lat"])
+        lon = ds["lon"] * xr.ones_like(ds["lat"])
+        ds.coords["lon"] = lon.transpose(..., "y", "x", missing_dims="ignore")
     if len(ds["lat"].dims) < 2:
-        ds.coords["lat"] = xr.ones_like(ds["lon"]) * ds["lat"]
+        lat = xr.ones_like(ds["lon"]) * ds["lat"]
+        ds.coords["lat"] = lat.transpose(..., "y", "x", missing_dims="ignore")
 
     return ds
 
@@ -295,11 +298,17 @@ def parse_lon_lat_bounds(ds):
 
     if "lat_bounds" in ds.variables:
         if "x" not in ds.lat_bounds.dims:
-            ds.coords["lat_bounds"] = ds.coords["lat_bounds"] * xr.ones_like(ds.x)
+            lat_b = ds.coords["lat_bounds"] * xr.ones_like(ds.x)
+            ds.coords["lat_bounds"] = lat_b.transpose(
+                ..., "y", "x", "bnds", missing_dims="ignore"
+            )
 
     if "lon_bounds" in ds.variables:
         if "y" not in ds.lon_bounds.dims:
-            ds.coords["lon_bounds"] = ds.coords["lon_bounds"] * xr.ones_like(ds.y)
+            lon_b = ds.coords["lon_bounds"] * xr.ones_like(ds.y)
+            ds.coords["lon_bounds"] = lon_b.transpose(
+                ..., "y", "x", "bnds", missing_dims="ignore"
+            )
 
     # I am assuming that all bound fields with time were broadcasted in error (except time bounds obviously),
     # and will drop the time dimension.
