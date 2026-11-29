@@ -120,6 +120,16 @@ def promote_empty_dims(ds):
     return ds
 
 
+def _swap_to_yx(da):
+    """Swaps x and y in place if x comes first, so other dims keep their position."""
+    dims = list(da.dims)
+    if "x" in dims and "y" in dims and dims.index("x") < dims.index("y"):
+        ix, iy = dims.index("x"), dims.index("y")
+        dims[ix], dims[iy] = "y", "x"
+        return da.transpose(*dims)
+    return da
+
+
 # some of the models do not have 2d lon lats, correct that.
 def broadcast_lonlat(ds, verbose=True):
     """Some models (all `gr` grid_labels) have 1D lon lat arrays
@@ -129,13 +139,14 @@ def broadcast_lonlat(ds, verbose=True):
     if "lat" not in ds.variables:
         ds.coords["lat"] = ds["y"]
 
-    # the broadcast gives (x, y), but periodic regridding needs (y, x) (#382)
     if len(ds["lon"].dims) < 2:
-        lon = ds["lon"] * xr.ones_like(ds["lat"])
-        ds.coords["lon"] = lon.transpose(..., "y", "x", missing_dims="ignore")
+        ds.coords["lon"] = ds["lon"] * xr.ones_like(ds["lat"])
     if len(ds["lat"].dims) < 2:
-        lat = xr.ones_like(ds["lon"]) * ds["lat"]
-        ds.coords["lat"] = lat.transpose(..., "y", "x", missing_dims="ignore")
+        ds.coords["lat"] = xr.ones_like(ds["lon"]) * ds["lat"]
+
+    # the broadcast and some files give (x, y), but periodic regridding needs (y, x) (#382)
+    for co in ["lon", "lat"]:
+        ds.coords[co] = _swap_to_yx(ds[co])
 
     return ds
 
@@ -309,6 +320,10 @@ def parse_lon_lat_bounds(ds):
             ds.coords["lon_bounds"] = lon_b.transpose(
                 ..., "y", "x", "bnds", missing_dims="ignore"
             )
+
+    for co in ["lon_bounds", "lat_bounds"]:
+        if co in ds.variables:
+            ds.coords[co] = _swap_to_yx(ds[co])
 
     # I am assuming that all bound fields with time were broadcasted in error (except time bounds obviously),
     # and will drop the time dimension.
