@@ -1,0 +1,290 @@
+"""Lon/lat layouts of CMIP models through `combined_preprocessing`.
+
+Each layout is a synthetic dataset with the dimension structure of a CMIP grid.
+See https://github.com/jbusecke/xMIP/issues/382
+"""
+
+import numpy as np
+import pytest
+import xarray as xr
+
+from xmip.preprocessing import broadcast_lonlat, combined_preprocessing, rename_cmip6
+
+NX, NY = 8, 5
+EXTRA_SIZES = {"member_id": 2, "time": 2, "lev": 3}
+# no cell center or bound is exactly 0, see `test_lon_bounds_at_the_seam`
+LON0 = {"0_360": 23.5, "-180_180": -156.5, "seam_inside": -256.5}
+LAT_DIRS = ["ascending", "descending"]
+GRIDS_1D = ["rectilinear_1d", "rectilinear_xy_dims"]
+GRIDS_2D = ["rectilinear_2d", "tripolar", "rotated_pole"]
+
+
+def xfail(reason):
+    return pytest.mark.xfail(strict=True, reason=reason)
+
+
+XFAIL_382 = xfail("#382: `broadcast_lonlat` gives 1D lon/lat the dims (x, y)")
+XFAIL_382_BOUNDS = xfail("#382: 1D bounds and their vertices are broadcast to (x, y)")
+XFAIL_XY_SOURCE = xfail("2D lon/lat and bounds with dims (x, y) in the source keep it")
+XFAIL_VERTEX_ORDER = xfail(
+    "`maybe_convert_bounds_to_vertex` assumes ascending bounds, "
+    "so descending lat gives the wrong vertex order"
+)
+XFAIL_SEAM = xfail(
+    "`correct_lon` wraps each bound on its own, so a cell at 0E gets bounds out of order"
+)
+
+
+def grid_lonlat(grid, fi, fj, lon0, lat_dir):
+    """lon/lat at the (fractional) index positions `fi` (x) and `fj` (y)."""
+    lat0, dlat = (-60.0, 30.0) if lat_dir == "ascending" else (60.0, -30.0)
+    lon = lon0 + 45.0 * fi
+    lat = lat0 + dlat * fj
+    if grid == "tripolar":
+        # the northern rows bend in longitude, as in the arctic part of a tripolar grid
+        lon = lon + 2.0 * fj**2 * np.sin(np.pi * fi / NX)
+    elif grid == "rotated_pole":
+        lon = lon + 3.0 * fj
+        lat = lat + 1.5 * fi
+    return lon, lat
+
+
+def expected_lon(lon):
+    # the convention of `correct_lon`
+    return np.where(lon > 0, lon, lon + 360)
+
+
+def make_layout(
+    grid="rectilinear_1d",
+    data_order="yx",
+    coord_order="yx",
+    extra_dims=(),
+    lat_dir="ascending",
+    lon0=LON0["0_360"],
+    bounds=None,
+    xdim=None,
+    ydim=None,
+    lon_name="lon",
+    lat_name="lat",
+    lon_bounds_name="lon_bnds",
+    lat_bounds_name="lat_bnds",
+    bnds_dim=None,
+):
+    """Builds a CMIP-like dataset and the expected values with the dims (y, x, ...).
+
+    grid: "rectilinear_1d" (dims lon/lat), "rectilinear_xy_dims" (dims x/y hold
+    lon/lat), or one of GRIDS_2D (2D lon/lat on index dims).
+    bounds: None, "bnds_1d" (lon_bnds(x, bnds)), "bnds_2d" (lon_bnds(y, x, bnds)),
+    or "vertex" (lon_bnds(y, x, vertices), counterclockwise in index space).
+    """
+    if bnds_dim is None:
+        bnds_dim = "vertices" if bounds == "vertex" else "bnds"
+    if xdim is None:
+        xdim, ydim = ("lon", "lat") if grid == "rectilinear_1d" else ("x", "y")
+    hdims = {"yx": (ydim, xdim), "xy": (xdim, ydim)}
+
+    def to_order(arr_yx, order):
+        return arr_yx if order == "yx" else np.swapaxes(arr_yx, 0, 1)
+
+    fi, fj = np.meshgrid(np.arange(NX), np.arange(NY))
+    lon2d, lat2d = grid_lonlat(grid, fi, fj, lon0, lat_dir)
+    # bounds follow the index direction: bnds 0 is at index - 1/2
+    bi = fi[..., None] + np.array([-0.5, 0.5])
+    bj = fj[..., None] + np.array([-0.5, 0.5])
+    lon_b, lat_b = grid_lonlat(grid, bi, bj, lon0, lat_dir)
+    vi = fi[..., None] + np.array([-0.5, 0.5, 0.5, -0.5])
+    vj = fj[..., None] + np.array([-0.5, -0.5, 0.5, 0.5])
+    lon_v, lat_v = grid_lonlat(grid, vi, vj, lon0, lat_dir)
+
+    coords = {}
+    if grid == "rectilinear_1d":
+        coords[xdim] = lon2d[0, :]
+        coords[ydim] = lat2d[:, 0]
+    elif grid == "rectilinear_xy_dims":
+        coords["x"] = lon2d[0, :]
+        coords["y"] = lat2d[:, 0]
+    else:
+        coords[xdim] = np.arange(NX)
+        coords[ydim] = np.arange(NY)
+        coords[lon_name] = (hdims[coord_order], to_order(lon2d, coord_order))
+        coords[lat_name] = (hdims[coord_order], to_order(lat2d, coord_order))
+
+    if bounds == "bnds_1d":
+        coords[lon_bounds_name] = ((xdim, bnds_dim), lon_b[0])
+        coords[lat_bounds_name] = ((ydim, bnds_dim), lat_b[:, 0])
+    elif bounds in ["bnds_2d", "vertex"]:
+        lon_bv, lat_bv = (lon_b, lat_b) if bounds == "bnds_2d" else (lon_v, lat_v)
+        dims = (*hdims[coord_order], bnds_dim)
+        coords[lon_bounds_name] = (dims, to_order(lon_bv, coord_order))
+        coords[lat_bounds_name] = (dims, to_order(lat_bv, coord_order))
+
+    data_dims = (*extra_dims, *hdims[data_order])
+    shape = tuple(EXTRA_SIZES.get(di, NX if di == xdim else NY) for di in data_dims)
+    data = np.arange(np.prod(shape), dtype=float).reshape(shape)
+    ds = xr.Dataset(
+        {"tos": (data_dims, data)},
+        coords=coords,
+        attrs={"source_id": "dummy", "experiment_id": "historical"},
+    )
+
+    if bounds == "vertex":
+        lon_vv, lat_vv = lon_v, lat_v
+    else:
+        # `maybe_convert_bounds_to_vertex` builds the vertices from the bounds
+        lon_vv, lat_vv = lon_b[..., [0, 1, 1, 0]], lat_b[..., [0, 0, 1, 1]]
+    # reorder to the convention of `sort_vertex_order`:
+    # lower left, upper left, upper right, lower right
+    perm = [0, 3, 2, 1] if lat_dir == "ascending" else [3, 0, 1, 2]
+    expected = {
+        "lon": expected_lon(lon2d),
+        "lat": lat2d,
+        "lon_bounds": expected_lon(lon_b),
+        "lat_bounds": lat_b,
+        "lon_verticies": expected_lon(lon_vv[..., perm]),
+        "lat_verticies": lat_vv[..., perm],
+        "tos": xr.DataArray(data, dims=data_dims).rename({xdim: "x", ydim: "y"}),
+    }
+    return ds, expected
+
+
+def assert_lonlat_dims(ds_out):
+    for name in ["lon", "lat"]:
+        assert ds_out[name].dims == ("y", "x"), name
+
+
+def assert_lonlat_values(ds_out, expected):
+    for name in ["lon", "lat"]:
+        actual = ds_out[name].transpose("y", "x").values
+        np.testing.assert_allclose(actual, expected[name], err_msg=name)
+
+
+def assert_data(ds_out, expected):
+    da = expected["tos"]
+    assert set(ds_out.tos.dims) == set(da.dims)
+    np.testing.assert_array_equal(ds_out.tos.transpose(*da.dims).values, da.values)
+
+
+BOUND_DIMS = {
+    "lon_bounds": "bnds",
+    "lat_bounds": "bnds",
+    "lon_verticies": "vertex",
+    "lat_verticies": "vertex",
+}
+
+
+def assert_bounds_dims(ds_out):
+    for name, bdim in BOUND_DIMS.items():
+        dims = ds_out[name].dims
+        assert set(dims) == {"y", "x", bdim}, name
+        assert dims.index("y") < dims.index("x"), f"{name}: {dims}"
+
+
+def assert_bounds_values(ds_out, expected, names=tuple(BOUND_DIMS)):
+    for name in names:
+        actual = ds_out[name].transpose("y", "x", BOUND_DIMS[name]).values
+        np.testing.assert_allclose(actual, expected[name], err_msg=name)
+
+
+# lon/lat without bounds
+
+
+def _lonlat_cases(dims_marks):
+    cases = []
+    for grid in GRIDS_1D + GRIDS_2D:
+        for data_order in ["yx", "xy"]:
+            for coord_order in ["yx", "xy"] if grid in GRIDS_2D else ["yx"]:
+                marks = []
+                if dims_marks and grid in GRIDS_1D:
+                    marks = [XFAIL_382]
+                elif dims_marks and coord_order == "xy":
+                    marks = [XFAIL_XY_SOURCE]
+                cases.append(
+                    pytest.param(
+                        grid,
+                        data_order,
+                        coord_order,
+                        marks=marks,
+                        id=f"{grid}-data_{data_order}-coords_{coord_order}",
+                    )
+                )
+    return cases
+
+
+@pytest.mark.parametrize("lon_convention", list(LON0))
+@pytest.mark.parametrize("lat_dir", LAT_DIRS)
+@pytest.mark.parametrize("grid, data_order, coord_order", _lonlat_cases(True))
+def test_lonlat_dims(grid, data_order, coord_order, lat_dir, lon_convention):
+    ds, _ = make_layout(
+        grid=grid,
+        data_order=data_order,
+        coord_order=coord_order,
+        lat_dir=lat_dir,
+        lon0=LON0[lon_convention],
+    )
+    assert_lonlat_dims(combined_preprocessing(ds))
+
+
+@pytest.mark.parametrize("lon_convention", list(LON0))
+@pytest.mark.parametrize("lat_dir", LAT_DIRS)
+@pytest.mark.parametrize("grid, data_order, coord_order", _lonlat_cases(False))
+def test_lonlat_values(grid, data_order, coord_order, lat_dir, lon_convention):
+    ds, expected = make_layout(
+        grid=grid,
+        data_order=data_order,
+        coord_order=coord_order,
+        lat_dir=lat_dir,
+        lon0=LON0[lon_convention],
+    )
+    ds_out = combined_preprocessing(ds)
+    assert_data(ds_out, expected)
+    assert_lonlat_values(ds_out, expected)
+
+
+@pytest.mark.parametrize(
+    "grid, data_order",
+    [
+        pytest.param(grid, data_order, id=f"{grid}-data_{data_order}")
+        for grid in GRIDS_1D + GRIDS_2D
+        for data_order in ["yx", "xy"]
+    ],
+)
+def test_data_dim_order_unchanged(grid, data_order):
+    """Documents the current behaviour: data variables keep their dim order."""
+    ds, expected = make_layout(
+        grid=grid, data_order=data_order, extra_dims=("time", "lev")
+    )
+    ds_out = combined_preprocessing(ds)
+    assert ds_out.tos.dims == expected["tos"].dims
+
+
+@pytest.mark.parametrize(
+    "grid, data_order",
+    [
+        pytest.param(grid, data_order, marks=XFAIL_382, id=f"{grid}-data_{data_order}")
+        for grid in GRIDS_1D
+        for data_order in ["yx", "xy"]
+    ],
+)
+def test_broadcast_lonlat_dims(grid, data_order):
+    ds, expected = make_layout(grid=grid, data_order=data_order)
+    ds_out = broadcast_lonlat(rename_cmip6(ds))
+    assert_lonlat_values(ds_out, {k: expected[k] for k in ["lon", "lat"]})
+    assert_lonlat_dims(ds_out)
+
+
+@pytest.mark.parametrize("data_order", ["yx", "xy"])
+@pytest.mark.parametrize(
+    "extra_dims",
+    [("time",), ("lev",), ("time", "lev"), ("member_id", "time", "lev")],
+    ids="-".join,
+)
+@pytest.mark.parametrize(
+    "grid",
+    [pytest.param("rectilinear_1d", marks=XFAIL_382), "tripolar"],
+)
+def test_lonlat_extra_dims(grid, extra_dims, data_order):
+    ds, expected = make_layout(grid=grid, data_order=data_order, extra_dims=extra_dims)
+    ds_out = combined_preprocessing(ds)
+    assert_data(ds_out, expected)
+    assert_lonlat_values(ds_out, expected)
+    assert_lonlat_dims(ds_out)
