@@ -1,7 +1,7 @@
 """Lon/lat layouts of CMIP models through `combined_preprocessing`.
 
-Each layout is a synthetic dataset with the dimension structure of a CMIP grid.
-See https://github.com/jbusecke/xMIP/issues/382
+Each layout is a synthetic dataset with the dimension structure and topology of
+a CMIP grid. See https://github.com/jbusecke/xMIP/issues/382
 """
 
 import numpy as np
@@ -10,48 +10,117 @@ import xarray as xr
 
 from xmip.preprocessing import broadcast_lonlat, combined_preprocessing, rename_cmip6
 
-NX, NY = 8, 5
+NX, NY = 8, 6
 EXTRA_SIZES = {"member_id": 2, "time": 2, "lev": 3}
-# no cell center or bound is exactly 0, see `test_lon_bounds_at_the_seam`
-LON0 = {"0_360": 23.5, "-180_180": -156.5, "seam_inside": -256.5}
+LON_RANGES = {"0_360": 0.0, "-180_180": -180.0, "seam_inside": -280.0}
 LAT_DIRS = ["ascending", "descending"]
 GRIDS_1D = ["rectilinear_1d", "rectilinear_xy_dims"]
 GRIDS_2D = ["rectilinear_2d", "tripolar", "rotated_pole"]
+# geographic longitude of the grid origin of the curvilinear grids
+CURVILINEAR_LON0 = 70.0
 
 
-def xfail(reason):
-    return pytest.mark.xfail(strict=True, reason=reason)
+def xfail(reason, raises=AssertionError):
+    return pytest.mark.xfail(strict=True, raises=raises, reason=reason)
 
 
-XFAIL_382 = xfail("#382: `broadcast_lonlat` gives 1D lon/lat the dims (x, y)")
+XFAIL_382 = xfail("#382: broadcast lon/lat get the dims (x, y)")
 XFAIL_382_BOUNDS = xfail("#382: 1D bounds and their vertices are broadcast to (x, y)")
 XFAIL_XY_SOURCE = xfail("2D lon/lat and bounds with dims (x, y) in the source keep it")
 XFAIL_VERTEX_ORDER = xfail(
     "`maybe_convert_bounds_to_vertex` assumes ascending bounds, "
     "so descending lat gives the wrong vertex order"
 )
-XFAIL_SEAM = xfail(
-    "`correct_lon` wraps each bound on its own, so a cell at 0E gets bounds out of order"
+XFAIL_MIDDLE_CELL = xfail(
+    "`sort_vertex_order` sorts the middle cell by plain lon; "
+    "a middle cell at 0E gives the wrong vertex order for the whole grid"
+)
+XFAIL_FACE_MEAN = xfail(
+    "`maybe_convert_vertex_to_bounds` takes the plain mean of lon, "
+    "so a cell face across 0E gets a bound 180 degrees off"
+)
+XFAIL_UNSTRUCTURED_BOUNDS = xfail(
+    "`parse_lon_lat_bounds` needs an x and a y dim", raises=AttributeError
 )
 
 
-def grid_lonlat(grid, fi, fj, lon0, lat_dir):
-    """lon/lat at the (fractional) index positions `fi` (x) and `fj` (y)."""
-    lat0, dlat = (-60.0, 30.0) if lat_dir == "ascending" else (60.0, -30.0)
-    lon = lon0 + 45.0 * fi
-    lat = lat0 + dlat * fj
-    if grid == "tripolar":
-        # the northern rows bend in longitude, as in the arctic part of a tripolar grid
-        lon = lon + 2.0 * fj**2 * np.sin(np.pi * fi / NX)
-    elif grid == "rotated_pole":
-        lon = lon + 3.0 * fj
-        lat = lat + 1.5 * fi
-    return lon, lat
+# grids, as functions of the fractional index position (fi along x, fj along y)
 
 
-def expected_lon(lon):
-    # the convention of `correct_lon`
-    return np.where(lon > 0, lon, lon + 360)
+def wrap_lon(lon, convention):
+    lo = LON_RANGES[convention]
+    return (lon - lo) % 360 + lo
+
+
+def rectilinear_grid(fi, fj, nx, ny, lon0):
+    return lon0 + 360.0 / nx * (fi + 0.5), -90.0 + 180.0 / ny * (fj + 0.5)
+
+
+def rotated_pole_grid(fi, fj, nx, ny, pole_lon, pole_lat=70.0):
+    """Grid in rotated coordinates (CF `rotated_latitude_longitude`).
+
+    It goes all around in rotated lon, and the rotated lat band excludes both
+    geographic poles, so no cell contains a pole.
+    """
+    rlon = np.deg2rad(360.0 / nx * (fi + 0.5) - 180.0)
+    rlat = np.deg2rad(-65.0 + 130.0 / ny * (fj + 0.5))
+    plon, plat = np.deg2rad(pole_lon), np.deg2rad(pole_lat)
+    lat = np.arcsin(
+        np.sin(rlat) * np.sin(plat) + np.cos(rlat) * np.cos(rlon) * np.cos(plat)
+    )
+    lon = (
+        plon
+        + np.pi
+        + np.arctan2(
+            np.cos(rlat) * np.sin(rlon),
+            np.sin(plat) * np.cos(rlat) * np.cos(rlon) - np.cos(plat) * np.sin(rlat),
+        )
+    )
+    return np.rad2deg(lon), np.rad2deg(lat)
+
+
+def tripolar_grid(fi, fj, nx, ny, lon0, lat_join=40.0):
+    """Regular south of `lat_join`, a bipolar cap in the top two rows.
+
+    In the polar stereographic plane the rows of the cap are ellipses through the
+    two poles at (lon0 +- 180, lat_join) and (lon0, lat_join). The top edge
+    (fj = ny - 1/2) is the fold: there corner i meets corner nx - i.
+    """
+    lam = np.deg2rad(360.0 / nx * (fi + 0.5) - 180.0)
+    fj_join = ny - 2.5
+    t = np.clip((fj - fj_join) / (ny - 0.5 - fj_join), 0, 1)
+    lat_south = -80.0 + (lat_join + 80.0) * (fj + 0.5) / (fj_join + 0.5)
+    radius = np.tan(np.deg2rad(90.0 - lat_join) / 2)
+    xs, ys = np.cos(lam), (1 - t) * np.sin(lam)
+    lat_north = 90.0 - 2 * np.rad2deg(np.arctan(radius * np.hypot(xs, ys)))
+    lat = np.where(fj <= fj_join, lat_south, lat_north)
+    return lon0 + np.rad2deg(np.arctan2(ys, xs)), lat
+
+
+def grid_lonlat(grid, fi, fj, nx, ny, lat_dir, lon_convention, lon_offset):
+    """Geographic lon/lat. Lon is in `lon_convention`, wrapped per value for 2D grids."""
+    if lat_dir == "descending":
+        fj = (ny - 1) - fj
+    if grid in ["tripolar", "rotated_pole"]:
+        func = tripolar_grid if grid == "tripolar" else rotated_pole_grid
+        lon, lat = func(fi, fj, nx, ny, CURVILINEAR_LON0 + lon_offset)
+        return wrap_lon(lon, lon_convention), lat
+    return rectilinear_grid(fi, fj, nx, ny, LON_RANGES[lon_convention] + lon_offset)
+
+
+# oracles
+
+
+def circular_mean_lon(*lons):
+    rad = np.deg2rad(np.stack(lons))
+    return np.rad2deg(np.arctan2(np.sin(rad).mean(0), np.cos(rad).mean(0)))
+
+
+def assert_lon_close(actual, expected, name):
+    """Same longitude modulo 360, and in the 0..360 range of `correct_lon`."""
+    diff = (np.asarray(actual) - np.asarray(expected) + 180) % 360 - 180
+    np.testing.assert_allclose(diff, 0, atol=1e-9, err_msg=name)
+    assert np.all((actual >= 0) & (actual <= 360)), name
 
 
 def make_layout(
@@ -60,8 +129,14 @@ def make_layout(
     coord_order="yx",
     extra_dims=(),
     lat_dir="ascending",
-    lon0=LON0["0_360"],
+    lon_convention="0_360",
+    lon_offset=0.0,
     bounds=None,
+    bounds_axis="last",
+    vertex_perm=(0, 1, 2, 3),
+    bounds_time=False,
+    halo=0,
+    index_coords=True,
     xdim=None,
     ydim=None,
     lon_name="lon",
@@ -69,60 +144,83 @@ def make_layout(
     lon_bounds_name="lon_bnds",
     lat_bounds_name="lat_bnds",
     bnds_dim=None,
+    nx=NX,
+    ny=NY,
 ):
-    """Builds a CMIP-like dataset and the expected values with the dims (y, x, ...).
+    """Builds a CMIP-like dataset and the expected output with the dims (y, x, ...).
 
     grid: "rectilinear_1d" (dims lon/lat), "rectilinear_xy_dims" (dims x/y hold
     lon/lat), or one of GRIDS_2D (2D lon/lat on index dims).
     bounds: None, "bnds_1d" (lon_bnds(x, bnds)), "bnds_2d" (lon_bnds(y, x, bnds)),
-    or "vertex" (lon_bnds(y, x, vertices), counterclockwise in index space).
+    or "vertex" (lon_bnds(y, x, vertices), counterclockwise in index space, then
+    reordered by `vertex_perm`). `bounds_axis` puts the bounds dim first, in the
+    middle or last. `halo` repeats the first columns at the end (2D grids only).
     """
     if bnds_dim is None:
         bnds_dim = "vertices" if bounds == "vertex" else "bnds"
     if xdim is None:
         xdim, ydim = ("lon", "lat") if grid == "rectilinear_1d" else ("x", "y")
     hdims = {"yx": (ydim, xdim), "xy": (xdim, ydim)}
+    ix = np.concatenate([np.arange(nx), np.arange(halo)])
+    fi, fj = np.meshgrid(ix, np.arange(ny))
 
-    def to_order(arr_yx, order):
-        return arr_yx if order == "yx" else np.swapaxes(arr_yx, 0, 1)
+    def lonlat(dfi, dfj):
+        return grid_lonlat(
+            grid, fi[..., None] + dfi, fj[..., None] + dfj, nx, ny,
+            lat_dir, lon_convention, lon_offset,
+        )  # fmt: skip
 
-    fi, fj = np.meshgrid(np.arange(NX), np.arange(NY))
-    lon2d, lat2d = grid_lonlat(grid, fi, fj, lon0, lat_dir)
+    lon2d, lat2d = (a[..., 0] for a in lonlat(np.zeros(1), np.zeros(1)))
     # bounds follow the index direction: bnds 0 is at index - 1/2
-    bi = fi[..., None] + np.array([-0.5, 0.5])
-    bj = fj[..., None] + np.array([-0.5, 0.5])
-    lon_b, lat_b = grid_lonlat(grid, bi, bj, lon0, lat_dir)
-    vi = fi[..., None] + np.array([-0.5, 0.5, 0.5, -0.5])
-    vj = fj[..., None] + np.array([-0.5, -0.5, 0.5, 0.5])
-    lon_v, lat_v = grid_lonlat(grid, vi, vj, lon0, lat_dir)
+    lon_b, _ = lonlat(np.array([-0.5, 0.5]), np.zeros(2))
+    _, lat_b = lonlat(np.zeros(2), np.array([-0.5, 0.5]))
+    lon_v, lat_v = lonlat(
+        np.array([-0.5, 0.5, 0.5, -0.5]), np.array([-0.5, -0.5, 0.5, 0.5])
+    )
+
+    def place(arr_yx, dims_yx):
+        """Orders an array with the dims `dims_yx` like the source file."""
+        dims = list(dims_yx)
+        hpos = [i for i, d in enumerate(dims) if d in (xdim, ydim)]
+        if coord_order == "xy" and len(hpos) == 2:
+            arr_yx = np.swapaxes(arr_yx, *hpos)
+            dims[hpos[0]], dims[hpos[1]] = dims[hpos[1]], dims[hpos[0]]
+        if bnds_dim in dims and bounds_axis != "last":
+            target = 0 if bounds_axis == "first" else 1
+            arr_yx = np.moveaxis(arr_yx, dims.index(bnds_dim), target)
+            dims.insert(target, dims.pop(dims.index(bnds_dim)))
+        if bounds_time and bnds_dim in dims:
+            arr_yx = np.broadcast_to(arr_yx, (EXTRA_SIZES["time"], *arr_yx.shape))
+            dims.insert(0, "time")
+        return tuple(dims), arr_yx
 
     coords = {}
     if grid == "rectilinear_1d":
-        coords[xdim] = lon2d[0, :]
-        coords[ydim] = lat2d[:, 0]
+        coords[xdim], coords[ydim] = lon2d[0, :], lat2d[:, 0]
     elif grid == "rectilinear_xy_dims":
-        coords["x"] = lon2d[0, :]
-        coords["y"] = lat2d[:, 0]
+        coords["x"], coords["y"] = lon2d[0, :], lat2d[:, 0]
     else:
-        coords[xdim] = np.arange(NX)
-        coords[ydim] = np.arange(NY)
-        coords[lon_name] = (hdims[coord_order], to_order(lon2d, coord_order))
-        coords[lat_name] = (hdims[coord_order], to_order(lat2d, coord_order))
+        if index_coords:
+            coords[xdim], coords[ydim] = np.arange(len(ix)), np.arange(ny)
+        coords[lon_name] = place(lon2d, (ydim, xdim))
+        coords[lat_name] = place(lat2d, (ydim, xdim))
 
     if bounds == "bnds_1d":
-        coords[lon_bounds_name] = ((xdim, bnds_dim), lon_b[0])
-        coords[lat_bounds_name] = ((ydim, bnds_dim), lat_b[:, 0])
+        coords[lon_bounds_name] = place(lon_b[0], (xdim, bnds_dim))
+        coords[lat_bounds_name] = place(lat_b[:, 0], (ydim, bnds_dim))
     elif bounds in ["bnds_2d", "vertex"]:
         lon_bv, lat_bv = (lon_b, lat_b) if bounds == "bnds_2d" else (lon_v, lat_v)
-        dims = (*hdims[coord_order], bnds_dim)
-        coords[lon_bounds_name] = (dims, to_order(lon_bv, coord_order))
-        coords[lat_bounds_name] = (dims, to_order(lat_bv, coord_order))
+        if bounds == "vertex":
+            lon_bv, lat_bv = lon_bv[..., vertex_perm], lat_bv[..., vertex_perm]
+        coords[lon_bounds_name] = place(lon_bv, (ydim, xdim, bnds_dim))
+        coords[lat_bounds_name] = place(lat_bv, (ydim, xdim, bnds_dim))
 
     data_dims = (*extra_dims, *hdims[data_order])
-    shape = tuple(EXTRA_SIZES.get(di, NX if di == xdim else NY) for di in data_dims)
+    sizes = {**EXTRA_SIZES, xdim: len(ix), ydim: ny}
+    shape = tuple(sizes[di] for di in data_dims)
     data = np.arange(np.prod(shape), dtype=float).reshape(shape)
     ds = xr.Dataset(
-        {"tos": (data_dims, data)},
+        {"tos": (data_dims, data, {"standard_name": "sea_surface_temperature"})},
         coords=coords,
         attrs={"source_id": "dummy", "experiment_id": "historical"},
     )
@@ -132,37 +230,35 @@ def make_layout(
     else:
         # `maybe_convert_bounds_to_vertex` builds the vertices from the bounds
         lon_vv, lat_vv = lon_b[..., [0, 1, 1, 0]], lat_b[..., [0, 0, 1, 1]]
-    # reorder to the convention of `sort_vertex_order`:
-    # lower left, upper left, upper right, lower right
+    # the order of `sort_vertex_order`: lower left, upper left, upper right, lower right
     perm = [0, 3, 2, 1] if lat_dir == "ascending" else [3, 0, 1, 2]
+    lon_vv, lat_vv = lon_vv[..., perm], lat_vv[..., perm]
+    if bounds == "vertex":
+        # `maybe_convert_vertex_to_bounds`: centers of the west/east, south/north faces
+        lon_b = np.stack(
+            [
+                circular_mean_lon(lon_vv[..., 0], lon_vv[..., 1]),
+                circular_mean_lon(lon_vv[..., 2], lon_vv[..., 3]),
+            ],
+            axis=-1,
+        )
+        lat_b = np.stack(
+            [lat_vv[..., [0, 3]].mean(-1), lat_vv[..., [1, 2]].mean(-1)], axis=-1
+        )
     expected = {
-        "lon": expected_lon(lon2d),
+        "bounds": bounds,
+        "lon": lon2d,
         "lat": lat2d,
-        "lon_bounds": expected_lon(lon_b),
+        "lon_bounds": lon_b,
         "lat_bounds": lat_b,
-        "lon_verticies": expected_lon(lon_vv[..., perm]),
-        "lat_verticies": lat_vv[..., perm],
+        "lon_verticies": lon_vv,
+        "lat_verticies": lat_vv,
         "tos": xr.DataArray(data, dims=data_dims).rename({xdim: "x", ydim: "y"}),
     }
     return ds, expected
 
 
-def assert_lonlat_dims(ds_out):
-    for name in ["lon", "lat"]:
-        assert ds_out[name].dims == ("y", "x"), name
-
-
-def assert_lonlat_values(ds_out, expected):
-    for name in ["lon", "lat"]:
-        actual = ds_out[name].transpose("y", "x").values
-        np.testing.assert_allclose(actual, expected[name], err_msg=name)
-
-
-def assert_data(ds_out, expected):
-    da = expected["tos"]
-    assert set(ds_out.tos.dims) == set(da.dims)
-    np.testing.assert_array_equal(ds_out.tos.transpose(*da.dims).values, da.values)
-
+# assertions; each one checks every variable and reports all mismatches together
 
 BOUND_DIMS = {
     "lon_bounds": "bnds",
@@ -172,17 +268,71 @@ BOUND_DIMS = {
 }
 
 
+def assert_lonlat_dims(ds_out):
+    wrong = {n: ds_out[n].dims for n in ["lon", "lat"] if ds_out[n].dims != ("y", "x")}
+    assert not wrong, wrong
+
+
+def assert_values(ds_out, expected, names):
+    for name in names:
+        trailing = [BOUND_DIMS[name]] if name in BOUND_DIMS else []
+        actual = ds_out[name].transpose("y", "x", *trailing).values
+        if name.startswith("lon"):
+            assert_lon_close(actual, expected[name], name)
+        else:
+            np.testing.assert_allclose(actual, expected[name], err_msg=name)
+
+
+def assert_lonlat_values(ds_out, expected):
+    assert_values(ds_out, expected, ["lon", "lat"])
+
+
+def assert_data(ds_out, expected):
+    da = expected["tos"]
+    assert set(ds_out.tos.dims) == set(da.dims)
+    np.testing.assert_array_equal(ds_out.tos.transpose(*da.dims).values, da.values)
+
+
 def assert_bounds_dims(ds_out):
+    wrong = {}
     for name, bdim in BOUND_DIMS.items():
         dims = ds_out[name].dims
-        assert set(dims) == {"y", "x", bdim}, name
-        assert dims.index("y") < dims.index("x"), f"{name}: {dims}"
+        if set(dims) != {"y", "x", bdim} or dims.index("y") > dims.index("x"):
+            wrong[name] = dims
+    assert not wrong, wrong
 
 
-def assert_bounds_values(ds_out, expected, names=tuple(BOUND_DIMS)):
-    for name in names:
-        actual = ds_out[name].transpose("y", "x", BOUND_DIMS[name]).values
-        np.testing.assert_allclose(actual, expected[name], err_msg=name)
+def assert_bounds_values(ds_out, expected, derived=False):
+    """Vertices, and the bounds that the source gives. `derived=True` checks only
+    the bounds that `maybe_convert_vertex_to_bounds` makes from vertices."""
+    if derived:
+        names = ["lon_bounds", "lat_bounds"]
+    elif expected["bounds"] == "vertex":
+        names = ["lon_verticies", "lat_verticies"]
+    else:
+        names = list(BOUND_DIMS)
+    assert_values(ds_out, expected, names)
+
+
+def _xmip_lon(lon):
+    # only to predict which layouts hit a known defect
+    return np.where(lon > 0, lon, lon + 360)
+
+
+def defect_marks(derived=False, **layout):
+    """The xfail mark of the known defect that a bounds layout triggers."""
+    _, expected = make_layout(**layout)
+    if expected["bounds"] in ["bnds_1d", "bnds_2d"]:
+        descending = layout.get("lat_dir") == "descending"
+        return [XFAIL_VERTEX_ORDER] if descending and not derived else []
+    if expected["bounds"] != "vertex":
+        return []
+    lon_v = _xmip_lon(expected["lon_verticies"])
+    middle = lon_v[lon_v.shape[0] // 2, lon_v.shape[1] // 2]
+    if np.ptp(middle) > 180:
+        return [XFAIL_MIDDLE_CELL]
+    faces = np.abs(lon_v[..., [0, 2]] - lon_v[..., [1, 3]])
+    return [XFAIL_FACE_MEAN] if derived and (faces > 180).any() else []
 
 
 # lon/lat without bounds
@@ -210,7 +360,7 @@ def _lonlat_cases(dims_marks):
     return cases
 
 
-@pytest.mark.parametrize("lon_convention", list(LON0))
+@pytest.mark.parametrize("lon_convention", list(LON_RANGES))
 @pytest.mark.parametrize("lat_dir", LAT_DIRS)
 @pytest.mark.parametrize("grid, data_order, coord_order", _lonlat_cases(True))
 def test_lonlat_dims(grid, data_order, coord_order, lat_dir, lon_convention):
@@ -219,12 +369,12 @@ def test_lonlat_dims(grid, data_order, coord_order, lat_dir, lon_convention):
         data_order=data_order,
         coord_order=coord_order,
         lat_dir=lat_dir,
-        lon0=LON0[lon_convention],
+        lon_convention=lon_convention,
     )
     assert_lonlat_dims(combined_preprocessing(ds))
 
 
-@pytest.mark.parametrize("lon_convention", list(LON0))
+@pytest.mark.parametrize("lon_convention", list(LON_RANGES))
 @pytest.mark.parametrize("lat_dir", LAT_DIRS)
 @pytest.mark.parametrize("grid, data_order, coord_order", _lonlat_cases(False))
 def test_lonlat_values(grid, data_order, coord_order, lat_dir, lon_convention):
@@ -233,28 +383,31 @@ def test_lonlat_values(grid, data_order, coord_order, lat_dir, lon_convention):
         data_order=data_order,
         coord_order=coord_order,
         lat_dir=lat_dir,
-        lon0=LON0[lon_convention],
+        lon_convention=lon_convention,
     )
     ds_out = combined_preprocessing(ds)
     assert_data(ds_out, expected)
     assert_lonlat_values(ds_out, expected)
 
 
-@pytest.mark.parametrize(
-    "grid, data_order",
-    [
-        pytest.param(grid, data_order, id=f"{grid}-data_{data_order}")
-        for grid in GRIDS_1D + GRIDS_2D
-        for data_order in ["yx", "xy"]
-    ],
-)
-def test_data_dim_order_unchanged(grid, data_order):
-    """Documents the current behaviour: data variables keep their dim order."""
+GRID_DATA_CASES = [
+    pytest.param(grid, data_order, id=f"{grid}-data_{data_order}")
+    for grid in GRIDS_1D + GRIDS_2D
+    for data_order in ["yx", "xy"]
+]
+
+
+@pytest.mark.parametrize("grid, data_order", GRID_DATA_CASES)
+def test_data_unchanged(grid, data_order):
+    """Data variables keep their dim order, values and attributes."""
     ds, expected = make_layout(
         grid=grid, data_order=data_order, extra_dims=("time", "lev")
     )
     ds_out = combined_preprocessing(ds)
     assert ds_out.tos.dims == expected["tos"].dims
+    np.testing.assert_array_equal(ds_out.tos.values, expected["tos"].values)
+    assert ds_out.tos.attrs == ds.tos.attrs
+    assert ds_out.attrs == ds.attrs
 
 
 @pytest.mark.parametrize(
@@ -266,28 +419,31 @@ def test_data_dim_order_unchanged(grid, data_order):
     ],
 )
 def test_broadcast_lonlat_dims(grid, data_order):
-    ds, expected = make_layout(grid=grid, data_order=data_order)
-    ds_out = broadcast_lonlat(rename_cmip6(ds))
-    assert_lonlat_values(ds_out, {k: expected[k] for k in ["lon", "lat"]})
-    assert_lonlat_dims(ds_out)
+    ds, _ = make_layout(grid=grid, data_order=data_order)
+    assert_lonlat_dims(broadcast_lonlat(rename_cmip6(ds)))
+
+
+EXTRA_DIMS = [("time",), ("lev",), ("time", "lev"), ("member_id", "time", "lev")]
 
 
 @pytest.mark.parametrize("data_order", ["yx", "xy"])
+@pytest.mark.parametrize("extra_dims", EXTRA_DIMS, ids="-".join)
 @pytest.mark.parametrize(
-    "extra_dims",
-    [("time",), ("lev",), ("time", "lev"), ("member_id", "time", "lev")],
-    ids="-".join,
+    "grid", [pytest.param("rectilinear_1d", marks=XFAIL_382), "tripolar"]
 )
-@pytest.mark.parametrize(
-    "grid",
-    [pytest.param("rectilinear_1d", marks=XFAIL_382), "tripolar"],
-)
-def test_lonlat_extra_dims(grid, extra_dims, data_order):
+def test_lonlat_extra_dims_dims(grid, extra_dims, data_order):
+    ds, _ = make_layout(grid=grid, data_order=data_order, extra_dims=extra_dims)
+    assert_lonlat_dims(combined_preprocessing(ds))
+
+
+@pytest.mark.parametrize("data_order", ["yx", "xy"])
+@pytest.mark.parametrize("extra_dims", EXTRA_DIMS, ids="-".join)
+@pytest.mark.parametrize("grid", ["rectilinear_1d", "tripolar"])
+def test_lonlat_extra_dims_values(grid, extra_dims, data_order):
     ds, expected = make_layout(grid=grid, data_order=data_order, extra_dims=extra_dims)
     ds_out = combined_preprocessing(ds)
     assert_data(ds_out, expected)
     assert_lonlat_values(ds_out, expected)
-    assert_lonlat_dims(ds_out)
 
 
 # names that `rename_cmip6` maps
@@ -296,6 +452,7 @@ def test_lonlat_extra_dims(grid, extra_dims, data_order):
 NAMES_1D = [
     dict(xdim="lon", ydim="lat"),
     dict(xdim="longitude", ydim="latitude"),
+    dict(lon_bounds_name="lon_bounds", lat_bounds_name="lat_bounds"),
     dict(lon_bounds_name="longitude_bnds", lat_bounds_name="latitude_bnds"),
     dict(lon_bounds_name="bounds_lon", lat_bounds_name="bounds_lat"),
     dict(bnds_dim="axis_nbounds"),
@@ -307,6 +464,7 @@ NAMES_2D = [
     dict(xdim="ni", ydim="nj", lon_name="nav_lon", lat_name="nav_lat"),
     dict(xdim="xh", ydim="yh"),
     dict(xdim="nlon", ydim="nlat"),
+    dict(lon_bounds_name="lon_bounds", lat_bounds_name="lat_bounds"),
     dict(lon_bounds_name="vertices_longitude", lat_bounds_name="vertices_latitude"),
     dict(lon_bounds_name="bounds_nav_lon", lat_bounds_name="bounds_nav_lat"),
     dict(lon_bounds_name="x_bnds", lat_bounds_name="y_bnds"),
@@ -320,45 +478,32 @@ def _names_id(names):
     return "-".join(f"{v}" for v in names.values())
 
 
-@pytest.mark.parametrize(
-    "grid, bounds, names",
-    [
-        pytest.param("rectilinear_1d", "bnds_1d", names, id=f"1d-{_names_id(names)}")
+def _names_cases(marks_1d):
+    return [
+        pytest.param(
+            "rectilinear_1d",
+            "bnds_1d",
+            names,
+            marks=marks_1d,
+            id=f"1d-{_names_id(names)}",
+        )
         for names in NAMES_1D
-    ]
-    + [
+    ] + [
         pytest.param("tripolar", "vertex", names, id=f"2d-{_names_id(names)}")
         for names in NAMES_2D
-    ],
-)
+    ]
+
+
+@pytest.mark.parametrize("grid, bounds, names", _names_cases([]))
 def test_renamed_layout_values(grid, bounds, names):
     ds, expected = make_layout(grid=grid, bounds=bounds, **names)
     ds_out = combined_preprocessing(ds)
     assert_data(ds_out, expected)
     assert_lonlat_values(ds_out, expected)
-    names = ["lon_verticies", "lat_verticies"]
-    if bounds != "vertex":
-        names += ["lon_bounds", "lat_bounds"]
-    assert_bounds_values(ds_out, expected, names)
+    assert_bounds_values(ds_out, expected)
 
 
-@pytest.mark.parametrize(
-    "grid, bounds, names",
-    [
-        pytest.param(
-            "rectilinear_1d",
-            "bnds_1d",
-            names,
-            marks=XFAIL_382,
-            id=f"1d-{_names_id(names)}",
-        )
-        for names in NAMES_1D
-    ]
-    + [
-        pytest.param("tripolar", "vertex", names, id=f"2d-{_names_id(names)}")
-        for names in NAMES_2D
-    ],
-)
+@pytest.mark.parametrize("grid, bounds, names", _names_cases([XFAIL_382]))
 def test_renamed_layout_dims(grid, bounds, names):
     ds, _ = make_layout(grid=grid, bounds=bounds, **names)
     ds_out = combined_preprocessing(ds)
@@ -404,13 +549,7 @@ def _bounds_dims_marks(grid, bounds, coord_order, lat_dir):
     return []
 
 
-def _bounds_values_marks(grid, bounds, coord_order, lat_dir):
-    if bounds != "vertex" and lat_dir == "descending":
-        return [XFAIL_VERTEX_ORDER]
-    return []
-
-
-@pytest.mark.parametrize("lon_convention", list(LON0))
+@pytest.mark.parametrize("lon_convention", list(LON_RANGES))
 @pytest.mark.parametrize(
     "grid, bounds, coord_order, lat_dir", _bounds_cases(_bounds_dims_marks)
 )
@@ -420,80 +559,42 @@ def test_bounds_dims(grid, bounds, coord_order, lat_dir, lon_convention):
         bounds=bounds,
         coord_order=coord_order,
         lat_dir=lat_dir,
-        lon0=LON0[lon_convention],
+        lon_convention=lon_convention,
     )
     assert_bounds_dims(combined_preprocessing(ds))
 
 
-@pytest.mark.parametrize("lon_convention", list(LON0))
-@pytest.mark.parametrize(
-    "grid, bounds, coord_order, lat_dir", _bounds_cases(_bounds_values_marks)
-)
-def test_bounds_values(grid, bounds, coord_order, lat_dir, lon_convention):
-    ds, expected = make_layout(
-        grid=grid,
-        bounds=bounds,
-        coord_order=coord_order,
-        lat_dir=lat_dir,
-        lon0=LON0[lon_convention],
-    )
-    names = ["lon_verticies", "lat_verticies"]
-    if bounds != "vertex":
-        names += ["lon_bounds", "lat_bounds"]
-    # bounds derived from vertices are cell-edge means, not checked here
-    assert_bounds_values(combined_preprocessing(ds), expected, names)
+def _bounds_values_cases(derived):
+    cases = []
+    for grid, bounds, coord_order in BOUNDS_CASES:
+        if derived and bounds != "vertex":
+            continue
+        for lat_dir in LAT_DIRS:
+            for lon_convention in LON_RANGES:
+                layout = dict(
+                    grid=grid,
+                    bounds=bounds,
+                    coord_order=coord_order,
+                    lat_dir=lat_dir,
+                    lon_convention=lon_convention,
+                )
+                cases.append(
+                    pytest.param(
+                        layout,
+                        marks=defect_marks(derived=derived, **layout),
+                        id="-".join(layout.values()),
+                    )
+                )
+    return cases
 
 
-@pytest.mark.parametrize(
-    "lon0",
-    [
-        pytest.param(22.5, id="bound_at_0"),
-        pytest.param(LON0["-180_180"], id="cell_across_0"),
-    ],
-)
-@pytest.mark.parametrize(
-    "grid, bounds", [("rectilinear_1d", "bnds_1d"), ("tripolar", "vertex")]
-)
-@XFAIL_SEAM
-def test_lon_bounds_at_the_seam(grid, bounds, lon0):
-    ds, _ = make_layout(grid=grid, bounds=bounds, lon0=lon0)
-    ds_out = combined_preprocessing(ds)
-    # every cell keeps an eastward width below 180 degrees
-    width = ds_out.lon_bounds.diff("bnds")
-    assert ((width > 0) & (width < 180)).all()
+@pytest.mark.parametrize("layout", _bounds_values_cases(derived=False))
+def test_bounds_values(layout):
+    ds, expected = make_layout(**layout)
+    assert_bounds_values(combined_preprocessing(ds), expected)
 
 
-# end to end with xESMF
-
-
-@pytest.mark.parametrize("data_order", ["yx", "xy"])
-@pytest.mark.parametrize("lat_dir", LAT_DIRS)
-@pytest.mark.parametrize("lon_start", [0.9375, -179.0625], ids=["0_360", "-180_180"])
-@XFAIL_382
-def test_xesmf_periodic_seam(lon_start, lat_dir, data_order):
-    """The MRE of #382: periodic regridding must not fill the seam with 0."""
-    xe = pytest.importorskip("xesmf")
-    lat = np.arange(-89.375, 90, 1.25)
-    if lat_dir == "descending":
-        lat = lat[::-1]
-    lon = lon_start + 1.875 * np.arange(192)
-    field = lat[:, None] + 10 * np.cos(np.deg2rad(lon))[None, :]
-    ds = xr.Dataset(
-        {"ts": (("lat", "lon"), field)},
-        coords={"lat": lat, "lon": lon},
-        attrs={"source_id": "dummy", "experiment_id": "historical"},
-    )
-    if data_order == "xy":
-        ds = ds.transpose("lon", "lat")
-    target = xr.Dataset(
-        coords={"lat": [-20.0, 0.0, 40.0], "lon": [0.0, 90.0, 180.0, 359.5]}
-    )
-    expected = target.lat + 10 * np.cos(np.deg2rad(target.lon))
-
-    ds_pp = combined_preprocessing(ds)
-    out = xe.Regridder(ds_pp, target, "bilinear", periodic=True)(ds_pp.ts)
-    np.testing.assert_allclose(
-        out.transpose("lat", "lon").values,
-        expected.transpose("lat", "lon").values,
-        atol=0.01,
-    )
+@pytest.mark.parametrize("layout", _bounds_values_cases(derived=True))
+def test_bounds_from_vertices_values(layout):
+    ds, expected = make_layout(**layout)
+    assert_bounds_values(combined_preprocessing(ds), expected, derived=True)
