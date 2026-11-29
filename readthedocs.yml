@@ -7,7 +7,7 @@ sphinx:
   configuration: docs/conf.py
 python:
   install:
-  - method: setuptools
+  - method: pip
     path: .
 conda:
   environment: docs/environment.yml
