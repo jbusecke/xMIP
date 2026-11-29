@@ -752,6 +752,36 @@ def test_bounds_axis_position_values(grid, bounds, bounds_axis):
     assert_bounds_values(combined_preprocessing(ds), expected)
 
 
+# 2D source bounds: y before x, and the bounds dim keeps its position in the file
+SOURCE_AXIS_DIMS = {
+    "first": ("{b}", "y", "x"),
+    "middle": ("y", "{b}", "x"),
+    "last": ("y", "x", "{b}"),
+}
+
+
+@pytest.mark.parametrize("coord_order", ["yx", "xy"])
+@pytest.mark.parametrize("bounds_axis", list(SOURCE_AXIS_DIMS))
+@pytest.mark.parametrize(
+    "grid, bounds", [("rectilinear_2d", "bnds_2d"), ("tripolar", "vertex")]
+)
+def test_bounds_axis_position_kept(grid, bounds, bounds_axis, coord_order):
+    ds, _ = make_layout(
+        grid=grid, bounds=bounds, bounds_axis=bounds_axis, coord_order=coord_order
+    )
+    ds_out = combined_preprocessing(ds)
+    names = (
+        ["lon_verticies", "lat_verticies"]
+        if bounds == "vertex"
+        else ["lon_bounds", "lat_bounds"]
+    )
+    expected = tuple(
+        d.format(b=BOUND_DIMS[names[0]]) for d in SOURCE_AXIS_DIMS[bounds_axis]
+    )
+    wrong = {n: ds_out[n].dims for n in names if ds_out[n].dims != expected}
+    assert not wrong, wrong
+
+
 @pytest.mark.parametrize("lat_dir", LAT_DIRS)
 @pytest.mark.parametrize(
     "vertex_perm",
