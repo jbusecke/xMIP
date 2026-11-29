@@ -364,3 +364,100 @@ def test_renamed_layout_dims(grid, bounds, names):
     ds_out = combined_preprocessing(ds)
     assert_lonlat_dims(ds_out)
     assert_bounds_dims(ds_out)
+
+
+# bounds and vertices
+
+
+BOUNDS_CASES = [
+    ("rectilinear_1d", "bnds_1d", "yx"),
+    ("rectilinear_xy_dims", "bnds_1d", "yx"),
+    ("rectilinear_2d", "bnds_2d", "yx"),
+    ("rectilinear_2d", "bnds_2d", "xy"),
+    ("rectilinear_2d", "vertex", "yx"),
+    ("rectilinear_2d", "vertex", "xy"),
+    ("tripolar", "vertex", "yx"),
+    ("tripolar", "vertex", "xy"),
+    ("rotated_pole", "vertex", "yx"),
+    ("rotated_pole", "vertex", "xy"),
+]
+
+
+def _bounds_cases(marks_for):
+    return [
+        pytest.param(
+            *case,
+            lat_dir,
+            marks=marks_for(*case, lat_dir),
+            id="-".join([*case, lat_dir]),
+        )
+        for case in BOUNDS_CASES
+        for lat_dir in LAT_DIRS
+    ]
+
+
+def _bounds_dims_marks(grid, bounds, coord_order, lat_dir):
+    if bounds == "bnds_1d":
+        return [XFAIL_382_BOUNDS]
+    if coord_order == "xy":
+        return [XFAIL_XY_SOURCE]
+    return []
+
+
+def _bounds_values_marks(grid, bounds, coord_order, lat_dir):
+    if bounds != "vertex" and lat_dir == "descending":
+        return [XFAIL_VERTEX_ORDER]
+    return []
+
+
+@pytest.mark.parametrize("lon_convention", list(LON0))
+@pytest.mark.parametrize(
+    "grid, bounds, coord_order, lat_dir", _bounds_cases(_bounds_dims_marks)
+)
+def test_bounds_dims(grid, bounds, coord_order, lat_dir, lon_convention):
+    ds, _ = make_layout(
+        grid=grid,
+        bounds=bounds,
+        coord_order=coord_order,
+        lat_dir=lat_dir,
+        lon0=LON0[lon_convention],
+    )
+    assert_bounds_dims(combined_preprocessing(ds))
+
+
+@pytest.mark.parametrize("lon_convention", list(LON0))
+@pytest.mark.parametrize(
+    "grid, bounds, coord_order, lat_dir", _bounds_cases(_bounds_values_marks)
+)
+def test_bounds_values(grid, bounds, coord_order, lat_dir, lon_convention):
+    ds, expected = make_layout(
+        grid=grid,
+        bounds=bounds,
+        coord_order=coord_order,
+        lat_dir=lat_dir,
+        lon0=LON0[lon_convention],
+    )
+    names = ["lon_verticies", "lat_verticies"]
+    if bounds != "vertex":
+        names += ["lon_bounds", "lat_bounds"]
+    # bounds derived from vertices are cell-edge means, not checked here
+    assert_bounds_values(combined_preprocessing(ds), expected, names)
+
+
+@pytest.mark.parametrize(
+    "lon0",
+    [
+        pytest.param(22.5, id="bound_at_0"),
+        pytest.param(LON0["-180_180"], id="cell_across_0"),
+    ],
+)
+@pytest.mark.parametrize(
+    "grid, bounds", [("rectilinear_1d", "bnds_1d"), ("tripolar", "vertex")]
+)
+@XFAIL_SEAM
+def test_lon_bounds_at_the_seam(grid, bounds, lon0):
+    ds, _ = make_layout(grid=grid, bounds=bounds, lon0=lon0)
+    ds_out = combined_preprocessing(ds)
+    # every cell keeps an eastward width below 180 degrees
+    width = ds_out.lon_bounds.diff("bnds")
+    assert ((width > 0) & (width < 180)).all()
