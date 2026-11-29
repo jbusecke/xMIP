@@ -506,9 +506,7 @@ def _mixed_layout(one_d):
     return ds, expected
 
 
-@pytest.mark.parametrize(
-    "one_d", [pytest.param("lon", marks=XFAIL_382, id="lon_1d-lat_2d"), "lat"]
-)
+@pytest.mark.parametrize("one_d", [pytest.param("lon", marks=XFAIL_382), "lat"])
 def test_mixed_1d_2d_lonlat_dims(one_d):
     ds, _ = _mixed_layout(one_d)
     assert_lonlat_dims(combined_preprocessing(ds))
