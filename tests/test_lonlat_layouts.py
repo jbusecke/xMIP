@@ -461,3 +461,39 @@ def test_lon_bounds_at_the_seam(grid, bounds, lon0):
     # every cell keeps an eastward width below 180 degrees
     width = ds_out.lon_bounds.diff("bnds")
     assert ((width > 0) & (width < 180)).all()
+
+
+# end to end with xESMF
+
+
+@pytest.mark.parametrize("data_order", ["yx", "xy"])
+@pytest.mark.parametrize("lat_dir", LAT_DIRS)
+@pytest.mark.parametrize("lon_start", [0.9375, -179.0625], ids=["0_360", "-180_180"])
+@XFAIL_382
+def test_xesmf_periodic_seam(lon_start, lat_dir, data_order):
+    """The MRE of #382: periodic regridding must not fill the seam with 0."""
+    xe = pytest.importorskip("xesmf")
+    lat = np.arange(-89.375, 90, 1.25)
+    if lat_dir == "descending":
+        lat = lat[::-1]
+    lon = lon_start + 1.875 * np.arange(192)
+    field = lat[:, None] + 10 * np.cos(np.deg2rad(lon))[None, :]
+    ds = xr.Dataset(
+        {"ts": (("lat", "lon"), field)},
+        coords={"lat": lat, "lon": lon},
+        attrs={"source_id": "dummy", "experiment_id": "historical"},
+    )
+    if data_order == "xy":
+        ds = ds.transpose("lon", "lat")
+    target = xr.Dataset(
+        coords={"lat": [-20.0, 0.0, 40.0], "lon": [0.0, 90.0, 180.0, 359.5]}
+    )
+    expected = target.lat + 10 * np.cos(np.deg2rad(target.lon))
+
+    ds_pp = combined_preprocessing(ds)
+    out = xe.Regridder(ds_pp, target, "bilinear", periodic=True)(ds_pp.ts)
+    np.testing.assert_allclose(
+        out.transpose("lat", "lon").values,
+        expected.transpose("lat", "lon").values,
+        atol=0.01,
+    )
