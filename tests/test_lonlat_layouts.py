@@ -26,7 +26,6 @@ def xfail(reason, raises=AssertionError):
     return pytest.mark.xfail(strict=True, raises=raises, reason=reason)
 
 
-XFAIL_XY_SOURCE = xfail("2D lon/lat and bounds with dims (x, y) in the source keep it")
 XFAIL_VERTEX_ORDER = xfail(
     "`maybe_convert_bounds_to_vertex` assumes ascending bounds, "
     "so descending lat gives the wrong vertex order"
@@ -351,20 +350,16 @@ def defect_marks(derived=False, **layout):
 # lon/lat without bounds
 
 
-def _lonlat_cases(dims_marks):
+def _lonlat_cases():
     cases = []
     for grid in GRIDS_1D + GRIDS_2D:
         for data_order in ["yx", "xy"]:
             for coord_order in ["yx", "xy"] if grid in GRIDS_2D else ["yx"]:
-                marks = []
-                if dims_marks and coord_order == "xy":
-                    marks = [XFAIL_XY_SOURCE]
                 cases.append(
                     pytest.param(
                         grid,
                         data_order,
                         coord_order,
-                        marks=marks,
                         id=f"{grid}-data_{data_order}-coords_{coord_order}",
                     )
                 )
@@ -373,7 +368,7 @@ def _lonlat_cases(dims_marks):
 
 @pytest.mark.parametrize("lon_convention", list(LON_RANGES))
 @pytest.mark.parametrize("lat_dir", LAT_DIRS)
-@pytest.mark.parametrize("grid, data_order, coord_order", _lonlat_cases(True))
+@pytest.mark.parametrize("grid, data_order, coord_order", _lonlat_cases())
 def test_lonlat_dims(grid, data_order, coord_order, lat_dir, lon_convention):
     ds, _ = make_layout(
         grid=grid,
@@ -387,7 +382,7 @@ def test_lonlat_dims(grid, data_order, coord_order, lat_dir, lon_convention):
 
 @pytest.mark.parametrize("lon_convention", list(LON_RANGES))
 @pytest.mark.parametrize("lat_dir", LAT_DIRS)
-@pytest.mark.parametrize("grid, data_order, coord_order", _lonlat_cases(False))
+@pytest.mark.parametrize("grid, data_order, coord_order", _lonlat_cases())
 def test_lonlat_values(grid, data_order, coord_order, lat_dir, lon_convention):
     ds, expected = make_layout(
         grid=grid,
@@ -660,29 +655,16 @@ BOUNDS_CASES = [
 ]
 
 
-def _bounds_cases(marks_for):
+def _bounds_cases():
     return [
-        pytest.param(
-            *case,
-            lat_dir,
-            marks=marks_for(*case, lat_dir),
-            id="-".join([*case, lat_dir]),
-        )
+        pytest.param(*case, lat_dir, id="-".join([*case, lat_dir]))
         for case in BOUNDS_CASES
         for lat_dir in LAT_DIRS
     ]
 
 
-def _bounds_dims_marks(grid, bounds, coord_order, lat_dir):
-    if coord_order == "xy":
-        return [XFAIL_XY_SOURCE]
-    return []
-
-
 @pytest.mark.parametrize("lon_convention", list(LON_RANGES))
-@pytest.mark.parametrize(
-    "grid, bounds, coord_order, lat_dir", _bounds_cases(_bounds_dims_marks)
-)
+@pytest.mark.parametrize("grid, bounds, coord_order, lat_dir", _bounds_cases())
 def test_bounds_dims(grid, bounds, coord_order, lat_dir, lon_convention):
     ds, _ = make_layout(
         grid=grid,

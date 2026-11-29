@@ -10,7 +10,7 @@ import xesmf
 
 from xmip.preprocessing import combined_preprocessing
 
-from .test_lonlat_layouts import XFAIL_XY_SOURCE, grid_lonlat, make_layout
+from .test_lonlat_layouts import grid_lonlat, make_layout
 
 ATTRS = {"source_id": "dummy", "experiment_id": "historical"}
 
@@ -78,9 +78,7 @@ def test_periodic_seam_1d_source(lon_start, lat_dir, data_order):
     np.testing.assert_allclose(out.values, expected_on_target(), atol=0.05)
 
 
-@pytest.mark.parametrize(
-    "coord_order", ["yx", pytest.param("xy", marks=XFAIL_XY_SOURCE)]
-)
+@pytest.mark.parametrize("coord_order", ["yx", "xy"])
 @pytest.mark.parametrize("grid", ["rotated_pole", "tripolar"])
 def test_periodic_seam_curvilinear(grid, coord_order):
     """2D -180..180 grid: the lon seam and the x-index seam are inside the array."""
