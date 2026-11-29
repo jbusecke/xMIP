@@ -20,6 +20,7 @@ Bugfixes
 ~~~~~~~~
 - Fixed cyclic interpolation in `_interp_nominal_lon` (:issue:`295`, :pull:`296`). By `Joran Angevaare <https://github.com/JoranAngevaare>`_
 - Fix formatting `whats-new.rst` for doc-building (:pull:`366`). By `Joran Angevaare <https://github.com/JoranAngevaare>`_
+- Fixed `correct_units`, `merged_mask` and `remove_trend` for current pint-xarray, regionmask and numpy, and replaced `pkg_resources` (:pull:`385`). By `Julius Busecke <https://github.com/jbusecke>`_
 
 .. _whats-new.0.7.2:
 
