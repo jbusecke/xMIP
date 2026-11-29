@@ -295,11 +295,24 @@ def assert_data(ds_out, expected):
     np.testing.assert_array_equal(ds_out.tos.transpose(*da.dims).values, da.values)
 
 
-def assert_bounds_dims(ds_out):
+# the exact dims of bounds and vertices that are broadcast from 1D bounds
+EXACT_1D_BOUND_DIMS = {
+    "lon_bounds": ("y", "x", "bnds"),
+    "lat_bounds": ("y", "x", "bnds"),
+    "lon_verticies": ("vertex", "y", "x"),
+    "lat_verticies": ("vertex", "y", "x"),
+}
+
+
+def assert_bounds_dims(ds_out, bounds):
+    """Exact dims for 1D-source bounds; for 2D sources only y before x."""
     wrong = {}
     for name, bdim in BOUND_DIMS.items():
         dims = ds_out[name].dims
-        if set(dims) != {"y", "x", bdim} or dims.index("y") > dims.index("x"):
+        if bounds == "bnds_1d":
+            if dims != EXACT_1D_BOUND_DIMS[name]:
+                wrong[name] = dims
+        elif set(dims) != {"y", "x", bdim} or dims.index("y") > dims.index("x"):
             wrong[name] = dims
     assert not wrong, wrong
 
@@ -640,7 +653,7 @@ def test_renamed_layout_dims(grid, bounds, names):
     ds, _ = make_layout(grid=grid, bounds=bounds, **names)
     ds_out = combined_preprocessing(ds)
     assert_lonlat_dims(ds_out)
-    assert_bounds_dims(ds_out)
+    assert_bounds_dims(ds_out, bounds)
 
 
 # bounds and vertices
@@ -693,7 +706,7 @@ def test_bounds_dims(grid, bounds, coord_order, lat_dir, lon_convention):
         lat_dir=lat_dir,
         lon_convention=lon_convention,
     )
-    assert_bounds_dims(combined_preprocessing(ds))
+    assert_bounds_dims(combined_preprocessing(ds), bounds)
 
 
 def _bounds_values_cases(derived):
@@ -754,7 +767,7 @@ AXIS_CASES = [
 )
 def test_bounds_axis_position_dims(grid, bounds, bounds_axis):
     ds, _ = make_layout(grid=grid, bounds=bounds, bounds_axis=bounds_axis)
-    assert_bounds_dims(combined_preprocessing(ds))
+    assert_bounds_dims(combined_preprocessing(ds), bounds)
 
 
 @pytest.mark.parametrize(
