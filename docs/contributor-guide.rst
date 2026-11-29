@@ -17,14 +17,12 @@ A good step by step tutorial for this can be found in the
 
 Environments
 ^^^^^^^^^^^^
-The easiest way to start developing xmip pull requests,
-is to install one of the conda environments provided in the `ci folder <https://github.com/jbusecke/xmip/tree/main/ci>`_::
+The easiest way to start developing xmip pull requests
+is to install `pixi <https://pixi.sh>`_ and run the tests::
 
-    conda env create -f ci/environment-py3.8.yml
+    pixi run test
 
-Activate the environment with::
-
-    conda activate test_env_xmip
+Use ``pixi run -e py312 test`` to test with a specific Python version.
 
 We use `black <https://github.com/python/black>`_ as code formatter and pull request will
 fail in the CI if not properly formatted.
