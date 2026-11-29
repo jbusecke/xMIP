@@ -185,7 +185,7 @@ def merged_mask(
         *11: Caspian Sea
 
     """
-    mask = basins.mask(ds, lon_name=lon_name, lat_name=lat_name)
+    mask = basins.mask(ds[lon_name], ds[lat_name])
 
     if merge_dict is None:
         merge_dict = _default_merge_dict()
