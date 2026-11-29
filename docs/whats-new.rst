@@ -21,7 +21,7 @@ Bugfixes
 - Fixed cyclic interpolation in `_interp_nominal_lon` (:issue:`295`, :pull:`296`). By `Joran Angevaare <https://github.com/JoranAngevaare>`_
 - Fix formatting `whats-new.rst` for doc-building (:pull:`366`). By `Joran Angevaare <https://github.com/JoranAngevaare>`_
 - Fixed `correct_units`, `merged_mask` and `remove_trend` for current pint-xarray, regionmask and numpy, and replaced `pkg_resources` (:pull:`385`). By `Julius Busecke <https://github.com/jbusecke>`_
-- `broadcast_lonlat` and `parse_lon_lat_bounds` now give lon/lat broadcast from 1D coordinates the dims `(y, x)`, and the broadcast 1D bounds the dims `(y, x, bnds)`. Before, they had `(x, y)`, so periodic xESMF regridding filled the longitude seam with 0. This changes the dimension order of `lon`, `lat`, `lon_bounds`, `lat_bounds`, `lon_verticies` and `lat_verticies` for datasets with 1D lon/lat; data variables keep their order (:issue:`382`). By `Julius Busecke <https://github.com/jbusecke>`_
+- For datasets with 1D lon/lat, `combined_preprocessing` now gives the broadcast `lon` and `lat` the dims `(y, x)`, the broadcast 1D bounds `lon_bounds` and `lat_bounds` the dims `(y, x, bnds)`, and the derived `lon_verticies` and `lat_verticies` the dims `(vertex, y, x)`. Before, `lon` and `lat` had `(x, y)`, so periodic xESMF regridding filled the longitude seam with 0; the bounds had mixed orders, for example `lon_bounds(x, bnds, y)` and `lat_bounds(y, bnds, x)`. Data variables and 2D lon/lat from the source keep their order (:issue:`382`). By `Julius Busecke <https://github.com/jbusecke>`_
 
 .. _whats-new.0.7.2:
 
