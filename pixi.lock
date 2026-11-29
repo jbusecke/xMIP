@@ -14148,8 +14148,8 @@ packages:
   timestamp: 1645015673304
 - pypi: ./
   name: xmip
-  version: 0.7.3.dev31+gcb8262b29
-  sha256: 9fbc0e2212f63055eeabd57def8f3d00866aac378f38a5bbbfdd2313fbe4cf0e
+  version: 0.7.3.dev33+g528be6ff4.d20261129
+  sha256: e21858cfad8d0b1bde576b1fbfc2fba1bd5e0969c23fa2ea43b572b5cace9891
   requires_dist:
   - numpy
   - pandas
@@ -14160,7 +14160,7 @@ packages:
   - pint
   - cf-xarray>=0.6.0
   - pint-xarray
-  requires_python: '>=3.8'
+  requires_python: '>=3.12'
 - conda: https://conda.anaconda.org/conda-forge/linux-64/xorg-libice-1.1.2-h280c20c_0.conda
   sha256: 49b532d1df875c6749d9078b56a76f3f5db49a5abe0ca620b593ed474ef0ebf1
   md5: 85c9442aec283b4e464fa9ecc484a2f3
