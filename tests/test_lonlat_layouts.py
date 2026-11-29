@@ -4,6 +4,8 @@ Each layout is a synthetic dataset with the dimension structure and topology of
 a CMIP grid. See https://github.com/jbusecke/xMIP/issues/382
 """
 
+import itertools
+
 import numpy as np
 import pytest
 import xarray as xr
@@ -730,3 +732,110 @@ def test_bounds_values(layout):
 def test_bounds_from_vertices_values(layout):
     ds, expected = make_layout(**layout)
     assert_bounds_values(combined_preprocessing(ds), expected, derived=True)
+
+
+AXIS_CASES = [
+    ("rectilinear_1d", "bnds_1d", "first"),
+    ("rectilinear_2d", "bnds_2d", "first"),
+    ("rectilinear_2d", "bnds_2d", "middle"),
+    ("tripolar", "vertex", "first"),
+    ("tripolar", "vertex", "middle"),
+]
+
+
+@pytest.mark.parametrize(
+    "grid, bounds, bounds_axis",
+    [
+        pytest.param(
+            *case,
+            marks=[XFAIL_382_BOUNDS] if case[1] == "bnds_1d" else [],
+            id="-".join(case),
+        )
+        for case in AXIS_CASES
+    ],
+)
+def test_bounds_axis_position_dims(grid, bounds, bounds_axis):
+    ds, _ = make_layout(grid=grid, bounds=bounds, bounds_axis=bounds_axis)
+    assert_bounds_dims(combined_preprocessing(ds))
+
+
+@pytest.mark.parametrize(
+    "grid, bounds, bounds_axis",
+    [
+        pytest.param(
+            *case,
+            marks=defect_marks(grid=case[0], bounds=case[1], bounds_axis=case[2]),
+            id="-".join(case),
+        )
+        for case in AXIS_CASES
+    ],
+)
+def test_bounds_axis_position_values(grid, bounds, bounds_axis):
+    ds, expected = make_layout(grid=grid, bounds=bounds, bounds_axis=bounds_axis)
+    assert_bounds_values(combined_preprocessing(ds), expected)
+
+
+@pytest.mark.parametrize("lat_dir", LAT_DIRS)
+@pytest.mark.parametrize(
+    "vertex_perm",
+    [
+        pytest.param(
+            p,
+            marks=defect_marks(grid="rotated_pole", bounds="vertex", vertex_perm=p),
+            id="".join(map(str, p)),
+        )
+        for p in itertools.permutations(range(4))
+    ],
+)
+def test_vertex_order_any_input_permutation(vertex_perm, lat_dir):
+    ds, expected = make_layout(
+        grid="rotated_pole", bounds="vertex", vertex_perm=vertex_perm, lat_dir=lat_dir
+    )
+    assert_bounds_values(combined_preprocessing(ds), expected)
+
+
+@pytest.mark.parametrize(
+    "grid, bounds",
+    [
+        pytest.param("rectilinear_1d", "bnds_1d", id="1d"),
+        pytest.param("tripolar", "vertex", id="2d"),
+    ],
+)
+def test_bounds_with_time_dim(grid, bounds):
+    """Bounds with a time dim (e.g. SAM0-UNICON) lose it."""
+    ds, expected = make_layout(grid=grid, bounds=bounds, bounds_time=True)
+    ds_out = combined_preprocessing(ds)
+    for name in BOUND_DIMS:
+        assert "time" not in ds_out[name].dims, name
+    assert_bounds_values(ds_out, expected)
+
+
+SEAM_CASES = [
+    # rectilinear: a bound at exactly 0; tripolar: a vertex at exactly 0
+    ("rectilinear_1d", "bnds_1d", "vertex_at_0", 0.0),
+    ("rectilinear_1d", "bnds_1d", "middle_cell_across_0", -22.5),
+    ("tripolar", "vertex", "vertex_at_0", -CURVILINEAR_LON0),
+    ("tripolar", "vertex", "middle_cell_across_0", -22.5 - CURVILINEAR_LON0),
+]
+
+
+@pytest.mark.parametrize(
+    "grid, bounds, lon_offset",
+    [
+        pytest.param(
+            grid,
+            bounds,
+            offset,
+            marks=defect_marks(grid=grid, bounds=bounds, lon_offset=offset),
+            id=f"{grid}-{offset_id}",
+        )
+        for grid, bounds, offset_id, offset in SEAM_CASES
+    ],
+)
+def test_lon_bounds_at_the_seam(grid, bounds, lon_offset):
+    """Cells at 0E keep the right vertices and a positive width modulo 360."""
+    ds, expected = make_layout(grid=grid, bounds=bounds, lon_offset=lon_offset)
+    ds_out = combined_preprocessing(ds)
+    assert_bounds_values(ds_out, expected)
+    width = ds_out.lon_bounds.diff("bnds") % 360
+    assert ((width > 0) & (width < 180)).all()
