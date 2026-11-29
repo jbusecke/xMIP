@@ -288,3 +288,79 @@ def test_lonlat_extra_dims(grid, extra_dims, data_order):
     assert_data(ds_out, expected)
     assert_lonlat_values(ds_out, expected)
     assert_lonlat_dims(ds_out)
+
+
+# names that `rename_cmip6` maps
+
+
+NAMES_1D = [
+    dict(xdim="lon", ydim="lat"),
+    dict(xdim="longitude", ydim="latitude"),
+    dict(lon_bounds_name="longitude_bnds", lat_bounds_name="latitude_bnds"),
+    dict(lon_bounds_name="bounds_lon", lat_bounds_name="bounds_lat"),
+    dict(bnds_dim="axis_nbounds"),
+    dict(bnds_dim="d2"),
+]
+NAMES_2D = [
+    dict(xdim="x", ydim="y", lon_name="lon", lat_name="lat"),
+    dict(xdim="i", ydim="j", lon_name="longitude", lat_name="latitude"),
+    dict(xdim="ni", ydim="nj", lon_name="nav_lon", lat_name="nav_lat"),
+    dict(xdim="xh", ydim="yh"),
+    dict(xdim="nlon", ydim="nlat"),
+    dict(lon_bounds_name="vertices_longitude", lat_bounds_name="vertices_latitude"),
+    dict(lon_bounds_name="bounds_nav_lon", lat_bounds_name="bounds_nav_lat"),
+    dict(lon_bounds_name="x_bnds", lat_bounds_name="y_bnds"),
+    dict(bnds_dim="vertex"),
+    dict(bnds_dim="nvertex"),
+    dict(bnds_dim="nvertices"),
+]
+
+
+def _names_id(names):
+    return "-".join(f"{v}" for v in names.values())
+
+
+@pytest.mark.parametrize(
+    "grid, bounds, names",
+    [
+        pytest.param("rectilinear_1d", "bnds_1d", names, id=f"1d-{_names_id(names)}")
+        for names in NAMES_1D
+    ]
+    + [
+        pytest.param("tripolar", "vertex", names, id=f"2d-{_names_id(names)}")
+        for names in NAMES_2D
+    ],
+)
+def test_renamed_layout_values(grid, bounds, names):
+    ds, expected = make_layout(grid=grid, bounds=bounds, **names)
+    ds_out = combined_preprocessing(ds)
+    assert_data(ds_out, expected)
+    assert_lonlat_values(ds_out, expected)
+    names = ["lon_verticies", "lat_verticies"]
+    if bounds != "vertex":
+        names += ["lon_bounds", "lat_bounds"]
+    assert_bounds_values(ds_out, expected, names)
+
+
+@pytest.mark.parametrize(
+    "grid, bounds, names",
+    [
+        pytest.param(
+            "rectilinear_1d",
+            "bnds_1d",
+            names,
+            marks=XFAIL_382,
+            id=f"1d-{_names_id(names)}",
+        )
+        for names in NAMES_1D
+    ]
+    + [
+        pytest.param("tripolar", "vertex", names, id=f"2d-{_names_id(names)}")
+        for names in NAMES_2D
+    ],
+)
+def test_renamed_layout_dims(grid, bounds, names):
+    ds, _ = make_layout(grid=grid, bounds=bounds, **names)
+    ds_out = combined_preprocessing(ds)
+    assert_lonlat_dims(ds_out)
+    assert_bounds_dims(ds_out)
