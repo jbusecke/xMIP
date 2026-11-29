@@ -446,6 +446,138 @@ def test_lonlat_extra_dims_values(grid, extra_dims, data_order):
     assert_lonlat_values(ds_out, expected)
 
 
+# grid topology and special layouts
+
+
+def test_rotated_pole_grid_matches_cartopy():
+    ccrs = pytest.importorskip("cartopy.crs")
+    fi, fj = np.meshgrid(np.arange(NX), np.arange(NY))
+    lon, lat = rotated_pole_grid(fi, fj, NX, NY, pole_lon=250.0)
+    rlon = 360.0 / NX * (fi + 0.5) - 180.0
+    rlat = -65.0 + 130.0 / NY * (fj + 0.5)
+    rotated = ccrs.RotatedPole(pole_longitude=250.0, pole_latitude=70.0)
+    points = ccrs.PlateCarree().transform_points(rotated, rlon, rlat)
+    assert_lon_close(wrap_lon(lon, "0_360"), wrap_lon(points[..., 0], "0_360"), "lon")
+    np.testing.assert_allclose(lat, points[..., 1], atol=1e-9)
+
+
+def test_tripolar_grid_topology():
+    fi, fj = np.meshgrid(np.arange(NX), np.arange(NY))
+    _, lat = tripolar_grid(fi, fj, NX, NY, CURVILINEAR_LON0)
+    # lat changes along x in the bipolar cap
+    assert lat[-1].std() > 1
+    # fold: on the top edge, corner i is the same point as corner NX - i
+    ci = np.arange(NX + 1) - 0.5
+    lon_f, lat_f = tripolar_grid(ci, np.full(NX + 1, NY - 0.5), NX, NY, 0.0)
+    assert_lon_close(wrap_lon(lon_f, "0_360"), wrap_lon(lon_f[::-1], "0_360"), "fold")
+    np.testing.assert_allclose(lat_f, lat_f[::-1])
+
+
+@pytest.mark.parametrize("grid", GRIDS_2D)
+def test_halo_columns_kept(grid):
+    """Repeated seam columns (e.g. NEMO halos) are kept, not removed."""
+    ds, expected = make_layout(grid=grid, bounds="vertex", halo=2)
+    ds_out = combined_preprocessing(ds)
+    assert ds_out.sizes["x"] == NX + 2
+    assert_data(ds_out, expected)
+    assert_lonlat_dims(ds_out)
+    assert_lonlat_values(ds_out, expected)
+    assert_bounds_values(ds_out, expected)
+
+
+@pytest.mark.parametrize("grid", GRIDS_2D)
+def test_missing_index_coords(grid):
+    ds, expected = make_layout(grid=grid, bounds="vertex", index_coords=False)
+    ds_out = combined_preprocessing(ds)
+    assert_lonlat_dims(ds_out)
+    assert_lonlat_values(ds_out, expected)
+    assert_bounds_values(ds_out, expected)
+
+
+def _mixed_layout(one_d):
+    ds, expected = make_layout(grid="rectilinear_2d")
+    # lon of rectilinear_2d only changes along x, lat only along y
+    if one_d == "lon":
+        ds = ds.assign_coords(lon=("x", ds.lon.values[0, :]))
+    else:
+        ds = ds.assign_coords(lat=("y", ds.lat.values[:, 0]))
+    return ds, expected
+
+
+@pytest.mark.parametrize(
+    "one_d", [pytest.param("lon", marks=XFAIL_382, id="lon_1d-lat_2d"), "lat"]
+)
+def test_mixed_1d_2d_lonlat_dims(one_d):
+    ds, _ = _mixed_layout(one_d)
+    assert_lonlat_dims(combined_preprocessing(ds))
+
+
+@pytest.mark.parametrize("one_d", ["lon", "lat"])
+def test_mixed_1d_2d_lonlat_values(one_d):
+    ds, expected = _mixed_layout(one_d)
+    assert_lonlat_values(combined_preprocessing(ds), expected)
+
+
+def _unstructured(bounds):
+    n = 7
+    coords = {
+        "lon": ("ncells", np.linspace(10, 340, n)),
+        "lat": ("ncells", np.linspace(-60, 60, n)),
+    }
+    if bounds:
+        coords["lon_bnds"] = (("ncells", "nv"), np.zeros((n, 3)))
+        coords["lat_bnds"] = (("ncells", "nv"), np.zeros((n, 3)))
+    return xr.Dataset(
+        {"tos": (("time", "ncells"), np.zeros((2, n)))},
+        coords=coords,
+        attrs={"source_id": "dummy", "experiment_id": "historical"},
+    )
+
+
+@pytest.mark.parametrize(
+    "bounds", [False, pytest.param(True, marks=XFAIL_UNSTRUCTURED_BOUNDS)]
+)
+def test_unstructured_lonlat_kept_1d(bounds):
+    """Unstructured cell grids (e.g. ICON) are not supported; 1D lon/lat stay 1D."""
+    ds = _unstructured(bounds)
+    ds_out = combined_preprocessing(ds)
+    for name in ["lon", "lat"]:
+        assert ds_out[name].dims == ("ncells",), name
+        np.testing.assert_allclose(ds_out[name].values, ds[name].values)
+    assert ds_out.tos.dims == ("time", "ncells")
+
+
+@pytest.mark.parametrize(
+    "grid, bounds",
+    [
+        pytest.param("rectilinear_1d", "bnds_1d", marks=XFAIL_382, id="1d"),
+        pytest.param("tripolar", "vertex", id="2d"),
+    ],
+)
+def test_dask_lazy_dims(grid, bounds):
+    ds, _ = make_layout(grid=grid, bounds=bounds)
+    assert_lonlat_dims(
+        combined_preprocessing(
+            ds.chunk({"y" if grid != "rectilinear_1d" else "lat": 2})
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "grid, bounds, chunk_dim",
+    [("rectilinear_1d", "bnds_1d", "lat"), ("tripolar", "vertex", "y")],
+)
+def test_dask_lazy_values(grid, bounds, chunk_dim):
+    ds, expected = make_layout(grid=grid, bounds=bounds, extra_dims=("time",))
+    ds_out = combined_preprocessing(ds.chunk({chunk_dim: 2}))
+    lazy = ["tos"] if grid == "rectilinear_1d" else ["tos", "lon", "lat"]
+    for name in lazy:
+        assert ds_out[name].chunks is not None, name
+    assert_data(ds_out, expected)
+    assert_lonlat_values(ds_out, expected)
+    assert_bounds_values(ds_out, expected)
+
+
 # names that `rename_cmip6` maps
 
 
