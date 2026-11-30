@@ -120,6 +120,16 @@ def promote_empty_dims(ds):
     return ds
 
 
+def _swap_to_yx(da):
+    """Swaps x and y in place if x comes first, so other dims keep their position."""
+    dims = list(da.dims)
+    if "x" in dims and "y" in dims and dims.index("x") < dims.index("y"):
+        ix, iy = dims.index("x"), dims.index("y")
+        dims[ix], dims[iy] = "y", "x"
+        return da.transpose(*dims)
+    return da
+
+
 # some of the models do not have 2d lon lats, correct that.
 def broadcast_lonlat(ds, verbose=True):
     """Some models (all `gr` grid_labels) have 1D lon lat arrays
@@ -133,6 +143,10 @@ def broadcast_lonlat(ds, verbose=True):
         ds.coords["lon"] = ds["lon"] * xr.ones_like(ds["lat"])
     if len(ds["lat"].dims) < 2:
         ds.coords["lat"] = xr.ones_like(ds["lon"]) * ds["lat"]
+
+    # the broadcast and some files give (x, y), but periodic regridding needs (y, x) (#382)
+    for co in ["lon", "lat"]:
+        ds.coords[co] = _swap_to_yx(ds[co])
 
     return ds
 
@@ -295,11 +309,21 @@ def parse_lon_lat_bounds(ds):
 
     if "lat_bounds" in ds.variables:
         if "x" not in ds.lat_bounds.dims:
-            ds.coords["lat_bounds"] = ds.coords["lat_bounds"] * xr.ones_like(ds.x)
+            lat_b = ds.coords["lat_bounds"] * xr.ones_like(ds.x)
+            ds.coords["lat_bounds"] = lat_b.transpose(
+                ..., "y", "x", "bnds", missing_dims="ignore"
+            )
 
     if "lon_bounds" in ds.variables:
         if "y" not in ds.lon_bounds.dims:
-            ds.coords["lon_bounds"] = ds.coords["lon_bounds"] * xr.ones_like(ds.y)
+            lon_b = ds.coords["lon_bounds"] * xr.ones_like(ds.y)
+            ds.coords["lon_bounds"] = lon_b.transpose(
+                ..., "y", "x", "bnds", missing_dims="ignore"
+            )
+
+    for co in ["lon_bounds", "lat_bounds"]:
+        if co in ds.variables:
+            ds.coords[co] = _swap_to_yx(ds[co])
 
     # I am assuming that all bound fields with time were broadcasted in error (except time bounds obviously),
     # and will drop the time dimension.
