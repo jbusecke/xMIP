@@ -10,10 +10,14 @@ on:
     types:
       - published
 
+permissions: {}
+
 jobs:
   build-artifacts:
     runs-on: ubuntu-latest
     if: github.repository == 'jbusecke/xmip'
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
