@@ -13,6 +13,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions: {}
+
 jobs:
   detect-ci-trigger:
     name: detect ci trigger
@@ -20,6 +22,8 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     outputs:
       triggered: ${{ steps.detect-trigger.outputs.trigger-found }}
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +44,8 @@ jobs:
       matrix:
         os: ["ubuntu-latest"]
         environment: ["py312", "py313"]
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,6 +70,8 @@ jobs:
   upstream-dev:
     name: Build (upstream-dev)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,6 +104,8 @@ jobs:
         experiment_id: ["historical", "ssp585"]
         grid_label: ["gn", "gr"]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
