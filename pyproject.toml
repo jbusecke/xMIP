@@ -19,6 +19,12 @@ verbose = 1
 quiet = false
 color = true
 
+[tool.ruff]
+extend-exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
 [tool.isort]
 known_third_party = ["cf_xarray", "cftime", "dask", "fsspec", "numpy", "pint", "pint_xarray", "pytest", "setuptools", "xarray", "xarrayutils", "xesmf", "xgcm", "yaml"]
 
