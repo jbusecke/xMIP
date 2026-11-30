@@ -594,3 +594,43 @@ def test_preserve_attrs():
 
     ds_pp = combined_preprocessing(ds)
     assert ds_pp.attrs["preserve_this"] == "here"
+
+
+def _vertex_ds(lon_v, lat_v):
+    """2D grid dataset with CMIP vertex names, vertices of shape (j, i, 4)."""
+    ny, nx = lon_v.shape[:2]
+    return xr.Dataset(
+        {"tos": (("j", "i"), np.zeros((ny, nx)))},
+        coords={
+            "lon": (("j", "i"), lon_v.mean(-1)),
+            "lat": (("j", "i"), lat_v.mean(-1)),
+            "vertices_longitude": (("j", "i", "vertices"), lon_v),
+            "vertices_latitude": (("j", "i", "vertices"), lat_v),
+        },
+        attrs={"source_id": "dummy", "experiment_id": "historical"},
+    )
+
+
+def test_lon_bounds_across_0E_gfdl_cell():
+    # raw GFDL-ESM4 cell (y=457, x=599), https://github.com/jbusecke/xMIP/issues/386
+    lon_v = np.array([[[0.0009418, -0.49906784, -0.5, 0.0]]])
+    lat_v = np.array([[[65.0, 65.0, 65.5, 65.5]]])
+    lon_b = combined_preprocessing(_vertex_ds(lon_v, lat_v)).lon_bounds
+    np.testing.assert_allclose(lon_b.squeeze(), [359.5005, 360.00047], atol=1e-4)
+
+
+def test_lon_bounds_global_vertex_grid_exact():
+    # no modulo 360: the last column ends at 360, the first starts at 0
+    edges = np.arange(0.0, 361.0, 90.0)
+    west, east = edges[:-1], edges[1:]
+    lon_v = np.stack([west, east, east, west], axis=-1)[None]
+    lat_v = np.broadcast_to([0.0, 0.0, 10.0, 10.0], lon_v.shape)
+    lon_b = combined_preprocessing(_vertex_ds(lon_v, lat_v)).lon_bounds
+    lon_b = lon_b.transpose("y", "x", "bnds").values[0]
+    np.testing.assert_allclose(lon_b, np.stack([west, east], axis=-1))
+
+
+def test_maybe_convert_vertex_to_bounds_nan_vertex():
+    lon_v = xr.DataArray([10.0, np.nan, 20.0, 30.0], dims=["vertex"])
+    ds = xr.Dataset(coords={"lon_verticies": lon_v, "lat_verticies": lon_v * 0})
+    np.testing.assert_allclose(maybe_convert_vertex_to_bounds(ds).lon_bounds, [10, 25])
