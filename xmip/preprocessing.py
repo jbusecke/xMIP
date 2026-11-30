@@ -4,7 +4,7 @@ import warnings
 import cf_xarray.units  # noqa: F401
 import numpy as np
 import pint  # noqa: F401
-import pint_xarray  # noqa: F401
+import pint_xarray
 import xarray as xr
 
 from xmip.utils import cmip6_dataset_id
@@ -221,8 +221,9 @@ def correct_units(ds):
     try:
         # exclude salinity from the quantification (see https://github.com/jbusecke/xmip/pull/160#issuecomment-878627027 for details)
         quantified = ds.pint.quantify(_unit_overrides)
+        # pint-xarray's PintIndex rejects unit strings for index coordinates
         target_units = {
-            var: target_unit
+            var: pint_xarray.unit_registry.Unit(target_unit)
             for var, target_unit in _desired_units.items()
             if var in quantified
         }

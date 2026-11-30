@@ -1,6 +1,3 @@
-import inspect
-
-import cftime
 import numpy as np
 import pytest
 import xarray as xr
@@ -18,19 +15,14 @@ from xmip.postprocessing import EXACT_ATTRS
 from xmip.utils import cmip6_dataset_id
 
 
-# I copied this from a PR I made to parcels a while back.
-# Is there a more elegant way to parse these from cftime?
-def _get_cftime_datetimes():
-    cftime_calendars = tuple(
-        x[1].__name__ for x in inspect.getmembers(cftime._cftime, inspect.isclass)
-    )
-    cftime_datetime_names = [ca for ca in cftime_calendars if "Datetime" in ca]
-    return cftime_datetime_names
-
-
+# cftime>=1.6.6 adds a "tai" calendar that xarray cannot use, so list them explicitly.
 all_cftime_calendars = [
-    getattr(cftime, cf_datetime)(1990, 1, 1).calendar
-    for cf_datetime in _get_cftime_datetimes()
+    "360_day",
+    "all_leap",
+    "julian",
+    "noleap",
+    "proleptic_gregorian",
+    "standard",
 ]
 
 
@@ -434,7 +426,7 @@ def test_calculate_drift(trend_years):
             .sel(degree=1)
             .polyfit_coefficients
         )
-        .drop_vars(["x", "y", "degree"])
+        .drop_vars("degree")
         .squeeze()
     )
 

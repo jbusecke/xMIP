@@ -20,6 +20,8 @@ regionmask = "*"
 cartopy = "*"
 # esmpy (ESMF) has no PyPI wheel, so xesmf needs conda-forge
 xesmf = "*"
+# xarrayutils imports astropy; astropy<7.2 calls np.in1d, removed in numpy 2.4
+astropy = ">=7.2"
 
 [pypi-dependencies]
 xmip = { path = ".", editable = true }
