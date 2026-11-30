@@ -1,2 +1,1 @@
-xmip/_version.py export-subst
-* text=auto eol=lf
+pixi.lock merge=binary linguist-language=YAML linguist-generated=true

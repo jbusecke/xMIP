@@ -71,3 +71,6 @@ mydask.png
 .mypy_cache
 readthedocs.yml
 xmip/_version.py
+
+# pixi environments
+.pixi/

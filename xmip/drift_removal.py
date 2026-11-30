@@ -343,7 +343,7 @@ def remove_trend(ds, ds_slope, variable, ref_date, check_mask=True):
             )
 
     ref_calendar = da.time.to_index().calendar
-    ref_date = xr.cftime_range(ref_date, periods=1, calendar=ref_calendar)
+    ref_date = xr.cftime_range(ref_date, periods=1, calendar=ref_calendar)[0]
 
     # Find the index corresponding to the ref date (this can be outside the range of the actual data)
     ref_idx = find_date_idx(da.time, ref_date)

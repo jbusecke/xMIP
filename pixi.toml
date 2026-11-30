@@ -1,0 +1,68 @@
+[workspace]
+name = "xmip"
+channels = ["conda-forge"]
+platforms = ["linux-64", "osx-arm64"]
+
+[dependencies]
+numpy = "*"
+pandas = "*"
+xarray = ">=0.17.0"
+xgcm = "<0.7.0"
+cftime = "*"
+xarrayutils = ">=2.0.0"
+pint = "*"
+cf_xarray = ">=0.6.0"
+pint-xarray = ">=0.2.1"
+netcdf4 = "*"
+scipy = "*"
+dask = "*"
+regionmask = "*"
+cartopy = "*"
+# esmpy (ESMF) has no PyPI wheel, so xesmf needs conda-forge
+xesmf = "*"
+# xarrayutils imports astropy; astropy<7.2 calls np.in1d, removed in numpy 2.4
+astropy = ">=7.2"
+
+[pypi-dependencies]
+xmip = { path = ".", editable = true }
+
+[feature.test.dependencies]
+pytest = "*"
+pytest-cov = "*"
+pytest-xdist = "*"
+
+[feature.test.tasks]
+test = "pytest -n auto --cov=./ --cov-report=xml --ignore=tests/test_preprocessing_cloud.py"
+
+[feature.cloud.dependencies]
+intake-esm = "*"
+gcsfs = "*"
+zarr = "*"
+pytest-rerunfailures = "*"
+
+[feature.py312.dependencies]
+python = "3.12.*"
+
+[feature.py313.dependencies]
+python = "3.13.*"
+
+[feature.upstream.dependencies]
+python = "3.13.*"
+pip = "*"
+
+# Conda-forge xesmf pins these packages, so pip replaces them after the solve.
+# xarrayutils main uses a versioneer that fails to build on Python>=3.12.
+[feature.upstream.tasks]
+install-upstream = """python -m pip install --no-deps --upgrade \
+  git+https://github.com/pydata/xarray.git \
+  git+https://github.com/regionmask/regionmask.git \
+  git+https://github.com/xarray-contrib/cf-xarray.git \
+  git+https://github.com/hgrecco/pint.git \
+  git+https://github.com/xarray-contrib/pint-xarray.git"""
+
+[environments]
+default = ["py313", "test"]
+py312 = ["py312", "test"]
+py313 = ["py313", "test"]
+upstream = ["upstream", "test"]
+cloud = ["py313", "test", "cloud"]

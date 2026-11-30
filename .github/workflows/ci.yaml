@@ -5,7 +5,7 @@ on:
       - "main"
   pull_request:
     branches:
-      - "*"
+      - "**"
   schedule:
     - cron: "0 13 * * 1"
 
@@ -30,36 +30,23 @@ jobs:
           keyword: "[full-cloud-ci]"
 
   build:
-    name: Build (${{ matrix.python-version }} | ${{ matrix.os }})
+    name: Build (${{ matrix.environment }} | ${{ matrix.os }})
     if: github.repository == 'jbusecke/xmip'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash -l {0}
     strategy:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest"]
-        python-version: ["3.8", "3.9", "3.10", "3.11", "3.12"]
+        environment: ["py312", "py313"]
     steps:
       - uses: actions/checkout@v4
-      - name: Create conda environment
-        uses: mamba-org/setup-micromamba@v1
+      - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          cache-environment: true
-          cache-downloads: true
-          micromamba-version: 'latest'
-          environment-file: ci/environment.yml
-          create-args: >-
-            python=${{ matrix.python-version }}
-      - name: Install xMIP
-        run: |
-          python -m pip install -e . --no-deps
-          conda list
+          environments: ${{ matrix.environment }}
+          locked: true
       - name: Run Tests
-        run: |
-          pytest -n auto --cov=./ --cov-report=xml --ignore=tests/test_preprocessing_cloud.py
+        run: pixi run -e ${{ matrix.environment }} test
       - name: Upload code coverage to Codecov
         uses: codecov/codecov-action@v4.5.0
         with:
@@ -74,27 +61,16 @@ jobs:
   upstream-dev:
     name: Build (upstream-dev)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash -l {0}
     steps:
       - uses: actions/checkout@v4
-      - name: Create conda environment
-        uses: mamba-org/setup-micromamba@v1
+      - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          cache-environment: true
-          cache-downloads: true
-          micromamba-version: 'latest'
-          environment-file: ci/environment-upstream-dev.yml
-          create-args: >-
-            python=3.11
-      - name: Install xMIP
-        run: |
-          python -m pip install -e . --no-deps
-          conda list
+          environments: upstream
+          locked: true
+      - name: Install upstream packages
+        run: pixi run -e upstream install-upstream
       - name: Run Tests
-        run: |
-          pytest -n auto --cov=./ --cov-report=xml --ignore=tests/test_preprocessing_cloud.py
+        run: pixi run -e upstream test
       - name: Upload code coverage to Codecov
         uses: codecov/codecov-action@v4.5.0
         with:
@@ -103,9 +79,6 @@ jobs:
           env_vars: OS,PYTHON
           name: codecov-umbrella
           fail_ci_if_error: false
-      - name: Run Tests
-        run: |
-          pytest -n auto --ignore=tests/test_preprocessing_cloud.py
 
   cloud-tests:
     needs: detect-ci-trigger
@@ -118,28 +91,14 @@ jobs:
         experiment_id: ["historical", "ssp585"]
         grid_label: ["gn", "gr"]
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash -l {0}
     steps:
       - uses: actions/checkout@v4
-      - name: Create conda environment
-        uses: mamba-org/setup-micromamba@v1
+      - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          cache-environment: true
-          cache-downloads: true
-          micromamba-version: 'latest'
-          environment-file: ci/environment.yml
-          create-args: >-
-            python=3.11
-      - name: Install xMIP
-        run: |
-          python -m pip install -e . --no-deps
-          conda list
+          environments: cloud
+          locked: true
       - name: Check Machine Config
         run: lscpu
       - name: Run Tests
         run: |
-          pwd
-          echo $PYTHONPATH
-          pytest -n auto --reruns 1 --reruns-delay 5 tests/test_preprocessing_cloud.py --gl ${{ matrix.grid_label }} --ei ${{ matrix.experiment_id }} --vi ${{ matrix.variable_id }}
+          pixi run -e cloud pytest -n auto --reruns 1 --reruns-delay 5 tests/test_preprocessing_cloud.py --gl ${{ matrix.grid_label }} --ei ${{ matrix.experiment_id }} --vi ${{ matrix.variable_id }}

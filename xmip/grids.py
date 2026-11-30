@@ -1,7 +1,8 @@
 import warnings
 
+from importlib.resources import files
+
 import numpy as np
-import pkg_resources
 import xarray as xr
 import yaml
 
@@ -10,7 +11,7 @@ from xgcm.autogenerate import generate_grid_ds
 
 
 path = "specs/staggered_grid_config.yaml"  # always use slash
-grid_spec = pkg_resources.resource_filename(__name__, path)
+grid_spec = files("xmip") / path
 
 
 def _parse_bounds_vertex(da, dim="bnds", position=[0, 1]):
