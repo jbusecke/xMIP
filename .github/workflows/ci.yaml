@@ -57,7 +57,7 @@ jobs:
       - name: Run Tests
         run: pixi run -e ${{ matrix.environment }} test
       - name: Upload code coverage to Codecov
-        uses: codecov/codecov-action@v4.5.0
+        uses: codecov/codecov-action@v7.1.1
         with:
           file: ./coverage.xml
           flags: unittests
@@ -85,7 +85,7 @@ jobs:
       - name: Run Tests
         run: pixi run -e upstream test
       - name: Upload code coverage to Codecov
-        uses: codecov/codecov-action@v4.5.0
+        uses: codecov/codecov-action@v7.1.1
         with:
           file: ./coverage.xml
           flags: unittests
