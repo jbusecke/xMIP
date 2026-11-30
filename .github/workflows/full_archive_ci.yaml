@@ -17,7 +17,7 @@ jobs:
       matrix:
         variable_id: ['zos','so', 'thetao', 'uo','o2']
         experiment_id: ['historical','piControl', 'esm-hist', 'esm-piControl',
-        'ssp245', 'ssp370','ssp585', 'ssp119']
+          'ssp245', 'ssp370','ssp585', 'ssp119']
         grid_label: ['gn', 'gr']
         catalog: ['main']
     runs-on: ubuntu-latest
