@@ -1,0 +1,5 @@
+rules:
+  use-trusted-publishing:
+    ignore:
+      # Remove with the move to trusted publishing.
+      - pythonpublish.yaml
