@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 2
       - uses: xarray-contrib/ci-trigger@v1
         id: detect-trigger
@@ -41,6 +42,8 @@ jobs:
         environment: ["py312", "py313"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
           environments: ${{ matrix.environment }}
@@ -63,6 +66,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
           environments: upstream
@@ -93,6 +98,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
           environments: cloud
