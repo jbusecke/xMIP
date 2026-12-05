@@ -26,18 +26,6 @@ def xfail(reason, raises=AssertionError):
     return pytest.mark.xfail(strict=True, raises=raises, reason=reason)
 
 
-XFAIL_VERTEX_ORDER = xfail(
-    "`maybe_convert_bounds_to_vertex` assumes ascending bounds, "
-    "so descending lat gives the wrong vertex order"
-)
-XFAIL_MIDDLE_CELL = xfail(
-    "`sort_vertex_order` sorts the middle cell by plain lon; "
-    "a middle cell at 0E gives the wrong vertex order for the whole grid"
-)
-XFAIL_FACE_MEAN = xfail(
-    "`maybe_convert_vertex_to_bounds` takes the plain mean of lon, "
-    "so a cell face across 0E gets a bound 180 degrees off"
-)
 XFAIL_UNSTRUCTURED_BOUNDS = xfail(
     "`parse_lon_lat_bounds` needs an x and a y dim", raises=AttributeError
 )
@@ -115,11 +103,11 @@ def circular_mean_lon(*lons):
     return np.rad2deg(np.arctan2(np.sin(rad).mean(0), np.cos(rad).mean(0)))
 
 
-def assert_lon_close(actual, expected, name):
+def assert_lon_close(actual, expected, name, upper=360):
     """Same longitude modulo 360, and in the 0..360 range of `correct_lon`."""
     diff = (np.asarray(actual) - np.asarray(expected) + 180) % 360 - 180
     np.testing.assert_allclose(diff, 0, atol=1e-9, err_msg=name)
-    assert np.all((actual >= 0) & (actual <= 360)), name
+    assert np.all((actual >= 0) & (actual <= upper)), name
 
 
 def make_layout(
@@ -272,12 +260,16 @@ def assert_lonlat_dims(ds_out):
     assert not wrong, wrong
 
 
-def assert_values(ds_out, expected, names):
+def assert_values(ds_out, expected, names, derived=False):
     for name in names:
         trailing = [BOUND_DIMS[name]] if name in BOUND_DIMS else []
         actual = ds_out[name].transpose("y", "x", *trailing).values
         if name.startswith("lon"):
-            assert_lon_close(actual, expected[name], name)
+            # bounds from vertices may exceed 360 at the seam; the width stays positive
+            upper = 720 if derived and name == "lon_bounds" else 360
+            assert_lon_close(actual, expected[name], name, upper)
+            if upper > 360:
+                assert np.all(np.diff(actual, axis=-1) > 0), name
         else:
             np.testing.assert_allclose(actual, expected[name], err_msg=name)
 
@@ -323,28 +315,7 @@ def assert_bounds_values(ds_out, expected, derived=False):
         names = ["lon_verticies", "lat_verticies"]
     else:
         names = list(BOUND_DIMS)
-    assert_values(ds_out, expected, names)
-
-
-def _xmip_lon(lon):
-    # only to predict which layouts hit a known defect
-    return np.where(lon > 0, lon, lon + 360)
-
-
-def defect_marks(derived=False, **layout):
-    """The xfail mark of the known defect that a bounds layout triggers."""
-    _, expected = make_layout(**layout)
-    if expected["bounds"] in ["bnds_1d", "bnds_2d"]:
-        descending = layout.get("lat_dir") == "descending"
-        return [XFAIL_VERTEX_ORDER] if descending and not derived else []
-    if expected["bounds"] != "vertex":
-        return []
-    lon_v = _xmip_lon(expected["lon_verticies"])
-    middle = lon_v[lon_v.shape[0] // 2, lon_v.shape[1] // 2]
-    if np.ptp(middle) > 180:
-        return [XFAIL_MIDDLE_CELL]
-    faces = np.abs(lon_v[..., [0, 2]] - lon_v[..., [1, 3]])
-    return [XFAIL_FACE_MEAN] if derived and (faces > 180).any() else []
+    assert_values(ds_out, expected, names, derived=derived)
 
 
 # lon/lat without bounds
@@ -693,7 +664,6 @@ def _bounds_values_cases(derived):
                 cases.append(
                     pytest.param(
                         layout,
-                        marks=defect_marks(derived=derived, **layout),
                         id="-".join(layout.values()),
                     )
                 )
@@ -741,7 +711,6 @@ def test_bounds_axis_position_dims(grid, bounds, bounds_axis):
     [
         pytest.param(
             *case,
-            marks=defect_marks(grid=case[0], bounds=case[1], bounds_axis=case[2]),
             id="-".join(case),
         )
         for case in AXIS_CASES
@@ -788,7 +757,6 @@ def test_bounds_axis_position_kept(grid, bounds, bounds_axis, coord_order):
     [
         pytest.param(
             p,
-            marks=defect_marks(grid="rotated_pole", bounds="vertex", vertex_perm=p),
             id="".join(map(str, p)),
         )
         for p in itertools.permutations(range(4))
@@ -833,7 +801,6 @@ SEAM_CASES = [
             grid,
             bounds,
             offset,
-            marks=defect_marks(grid=grid, bounds=bounds, lon_offset=offset),
             id=f"{grid}-{offset_id}",
         )
         for grid, bounds, offset_id, offset in SEAM_CASES

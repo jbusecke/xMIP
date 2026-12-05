@@ -370,15 +370,37 @@ def maybe_convert_bounds_to_vertex(ds):
                 )
                 lon_bb = lon_bb.reset_coords(drop=True)
 
-                lat_bb = xr.concat(
-                    [lat_b.isel(bnds=ii).squeeze(drop=True) for ii in [0, 1, 1, 0]],
-                    dim="vertex",
+                # bounds can be stored in descending order
+                lat_lo, lat_hi = (
+                    lat_b.min("bnds", skipna=False),
+                    lat_b.max("bnds", skipna=False),
                 )
+                lat_bb = xr.concat([lat_lo, lat_hi, lat_hi, lat_lo], dim="vertex")
                 lat_bb = lat_bb.reset_coords(drop=True)
 
                 ds = ds.assign_coords(lon_verticies=lon_bb, lat_verticies=lat_bb)
 
     return ds
+
+
+def _wrap_to_180(lon):
+    return (lon + 180) % 360 - 180
+
+
+def _circular_face_mean(lon_v, vertex):
+    """Circular mean longitude of the vertices on a cell face."""
+    face = lon_v.reset_coords(drop=True).isel(vertex=vertex)
+    ref = face.max("vertex")
+    return ref + _wrap_to_180(face - ref).mean("vertex")
+
+
+def _lon_bounds_from_vertices(lon_v):
+    west = _circular_face_mean(lon_v, [0, 1])
+    west = west.where(west < 360, west - 360)
+    # east relative to west, so the width stays positive across 0E
+    east = _circular_face_mean(lon_v, [2, 3])
+    east = east - 360 * ((east - west + 180) // 360)
+    return xr.concat([west, east], dim="bnds")
 
 
 def maybe_convert_vertex_to_bounds(ds):
@@ -389,13 +411,7 @@ def maybe_convert_vertex_to_bounds(ds):
     if "vertex" in ds.dims:
         if "lon_verticies" in ds.variables and "lat_verticies" in ds.variables:
             if "lon_bounds" not in ds.variables and "lat_bounds" not in ds.variables:
-                lon_b = xr.concat(
-                    [
-                        ds["lon_verticies"].isel(vertex=[0, 1]).mean("vertex"),
-                        ds["lon_verticies"].isel(vertex=[2, 3]).mean("vertex"),
-                    ],
-                    dim="bnds",
-                )
+                lon_b = _lon_bounds_from_vertices(ds["lon_verticies"])
                 lat_b = xr.concat(
                     [
                         ds["lat_verticies"].isel(vertex=[0, 3]).mean("vertex"),
@@ -427,6 +443,8 @@ def sort_vertex_order(ds):
         y_idx = len(ds.y) // 2
 
         lon_b = ds.lon_verticies.isel(x=x_idx, y=y_idx).load().data
+        # relative to the first vertex, so a cell at 0E sorts correctly
+        lon_b = _wrap_to_180(lon_b - lon_b[0])
         lat_b = ds.lat_verticies.isel(x=x_idx, y=y_idx).load().data
         vert = ds.vertex.load().data
 
