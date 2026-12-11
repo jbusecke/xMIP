@@ -10,7 +10,12 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from xmip.preprocessing import broadcast_lonlat, combined_preprocessing, rename_cmip6
+from xmip.preprocessing import (
+    _is_unstructured,
+    broadcast_lonlat,
+    combined_preprocessing,
+    rename_cmip6,
+)
 
 NX, NY = 8, 6
 EXTRA_SIZES = {"member_id": 2, "time": 2, "lev": 3}
@@ -24,11 +29,6 @@ CURVILINEAR_LON0 = 70.0
 
 def xfail(reason, raises=AssertionError):
     return pytest.mark.xfail(strict=True, raises=raises, reason=reason)
-
-
-XFAIL_UNSTRUCTURED_BOUNDS = xfail(
-    "`parse_lon_lat_bounds` needs an x and a y dim", raises=AttributeError
-)
 
 
 # grids, as functions of the fractional index position (fi along x, fj along y)
@@ -491,33 +491,79 @@ def test_mixed_1d_2d_lonlat_values(one_d):
     assert_lonlat_values(combined_preprocessing(ds), expected)
 
 
-def _unstructured(bounds):
+# unstructured cell grids: ICON (dim `i`, triangles) and AWI/FESOM (dim `ncells`,
+# up to 18 vertices, unused ones filled with NaN)
+UNSTRUCTURED = {
+    "icon": dict(cell="i", nv=3, out_cell="x"),
+    "awi": dict(cell="ncells", nv=18, out_cell="ncells"),
+}
+
+
+def _unstructured(kind, bounds):
+    cell, nv = UNSTRUCTURED[kind]["cell"], UNSTRUCTURED[kind]["nv"]
     n = 7
+    rng = np.random.default_rng(0)
+    lon = np.linspace(-170, 165, n)
+    lat = np.linspace(-60, 60, n)
     coords = {
-        "lon": ("ncells", np.linspace(10, 340, n)),
-        "lat": ("ncells", np.linspace(-60, 60, n)),
+        "longitude": (cell, lon),
+        "latitude": (cell, lat),
+        "time": ("time", np.arange(2)),
+    }
+    data_vars = {
+        "tos": (("time", cell), rng.normal(size=(2, n))),
+        "time_bnds": (("time", "bnds"), np.zeros((2, 2))),
     }
     if bounds:
-        coords["lon_bnds"] = (("ncells", "nv"), np.zeros((n, 3)))
-        coords["lat_bnds"] = (("ncells", "nv"), np.zeros((n, 3)))
+        lon_v = lon[:, None] + rng.uniform(-5, 5, (n, nv))
+        lat_v = lat[:, None] + rng.uniform(-5, 5, (n, nv))
+        lon_v[:, 3:] = lat_v[:, 3:] = np.nan
+        data_vars["vertices_longitude"] = ((cell, "vertices"), lon_v)
+        data_vars["vertices_latitude"] = ((cell, "vertices"), lat_v)
     return xr.Dataset(
-        {"tos": (("time", "ncells"), np.zeros((2, n)))},
+        data_vars,
         coords=coords,
         attrs={"source_id": "dummy", "experiment_id": "historical"},
     )
 
 
-@pytest.mark.parametrize(
-    "bounds", [False, pytest.param(True, marks=XFAIL_UNSTRUCTURED_BOUNDS)]
-)
-def test_unstructured_lonlat_kept_1d(bounds):
-    """Unstructured cell grids (e.g. ICON) are not supported; 1D lon/lat stay 1D."""
-    ds = _unstructured(bounds)
+@pytest.mark.parametrize("bounds", [False, True])
+@pytest.mark.parametrize("kind", list(UNSTRUCTURED))
+def test_unstructured_passthrough(kind, bounds):
+    """Unstructured grids keep 1D lon/lat on the cell dim and their (cell, vertex) bounds."""
+    ds = _unstructured(kind, bounds)
+    cell = UNSTRUCTURED[kind]["out_cell"]
     ds_out = combined_preprocessing(ds)
+
+    assert ds_out.tos.dims == ("time", cell)
+    np.testing.assert_allclose(ds_out.tos.values, ds.tos.values)
+    np.testing.assert_allclose(ds_out.lon.values, ds.longitude.values % 360)
+    np.testing.assert_allclose(ds_out.lat.values, ds.latitude.values)
     for name in ["lon", "lat"]:
-        assert ds_out[name].dims == ("ncells",), name
-        np.testing.assert_allclose(ds_out[name].values, ds[name].values)
-    assert ds_out.tos.dims == ("time", "ncells")
+        assert ds_out[name].dims == (cell,), name
+    assert "lon_bounds" not in ds_out.variables
+    assert "lat_bounds" not in ds_out.variables
+
+    if bounds:
+        assert ds_out.lon_verticies.dims == (cell, "vertex")
+        assert ds_out.lat_verticies.dims == (cell, "vertex")
+        np.testing.assert_allclose(
+            ds_out.lon_verticies.values, ds.vertices_longitude.values % 360
+        )
+        np.testing.assert_allclose(
+            ds_out.lat_verticies.values, ds.vertices_latitude.values
+        )
+    else:
+        assert "lon_verticies" not in ds_out.variables
+
+
+@pytest.mark.parametrize("grid", GRIDS_1D + GRIDS_2D)
+def test_structured_not_unstructured(grid):
+    """Structured grids, including 1D lon/lat on separate dims, keep the x/y path."""
+    ds, _ = make_layout(grid=grid)
+    ds = broadcast_lonlat(rename_cmip6(ds))
+    assert not _is_unstructured(ds)
+    assert ds.lon.ndim == 2
 
 
 @pytest.mark.parametrize(
