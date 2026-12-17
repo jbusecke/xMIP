@@ -75,10 +75,13 @@ def rename_cmip6(ds, rename_dict=None):
         for di in da.dims:
             for target, candidates in rdict.items():
                 if di in candidates:
-                    da = da.swap_dims({di: target})
-                    if di in da.coords:
-                        if not di == target:
-                            da = da.rename({di: target}).set_xindex(target)
+                    if di in da.coords and target not in da.coords:
+                        da = da.rename({di: target})
+                        if target not in da.xindexes:
+                            da = da.set_xindex(target)
+                    else:
+                        da = da.swap_dims({di: target})
+                    break
         return da
 
     # first take care of the dims and reconstruct a clean ds
@@ -99,12 +102,23 @@ def rename_cmip6(ds, rename_dict=None):
                     warnings.warn(
                         f"{ds_id}:While renaming to target `{target}`, more than one candidate was found {matching_candidates}. Renaming {matching_candidates[0]} to {target}. Please double check results."
                     )
-                ds = ds.rename({matching_candidates[0]: target})
+                cand = matching_candidates[0]
+                if (
+                    target in ds.dims
+                    and cand in ds.coords
+                    and ds[cand].dims == (target,)
+                ):
+                    ds = ds.swap_dims({target: cand}).rename({cand: target})
+                else:
+                    ds = ds.rename({cand: target})
 
     # special treatment for 'lon'/'lat' if there is no 'x'/'y' after renaming process
     for di, co in [("x", "lon"), ("y", "lat")]:
         if di not in ds.dims and co in ds.dims:
-            ds = ds.rename({co: di})
+            if di in ds.coords and ds[di].dims == (co,):
+                ds = ds.swap_dims({co: di})
+            else:
+                ds = ds.rename({co: di})
 
     # restore attributes
     ds.attrs = attrs

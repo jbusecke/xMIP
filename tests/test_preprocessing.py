@@ -1,4 +1,5 @@
 import itertools
+import warnings
 
 import numpy as np
 import pytest
@@ -634,3 +635,83 @@ def test_maybe_convert_vertex_to_bounds_nan_vertex():
     lon_v = xr.DataArray([10.0, np.nan, 20.0, 30.0], dims=["vertex"])
     ds = xr.Dataset(coords={"lon_verticies": lon_v, "lat_verticies": lon_v * 0})
     np.testing.assert_allclose(maybe_convert_vertex_to_bounds(ds).lon_bounds, [10, 25])
+
+
+def test_rename_cmip6_no_dim_renaming_warning():
+    """Ensure rename_cmip6 preserves dim coordinates and indexes without xarray warnings."""
+    ds = xr.Dataset(
+        {"sithick": (("nj", "ni", "olevel"), np.ones((4, 5, 2)))},
+        coords={
+            "nj": ("nj", np.arange(4), {"long_name": "cell index y"}),
+            "ni": ("ni", np.arange(5), {"long_name": "cell index x"}),
+            "olevel": ("olevel", [5.0, 15.0], {"units": "m"}),
+            "longitude": (("nj", "ni"), np.zeros((4, 5))),
+            "latitude": (("nj", "ni"), np.zeros((4, 5))),
+            "vertices_longitude": (("nj", "ni", "nvertices"), np.zeros((4, 5, 4))),
+        },
+        attrs={"source_id": "test_id"},
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ds_renamed = rename_cmip6(ds)
+
+    assert set(ds_renamed.dims) == {"y", "x", "lev", "vertex"}
+    for dim, orig in [("y", "nj"), ("x", "ni"), ("lev", "olevel")]:
+        assert dim in ds_renamed.xindexes
+        np.testing.assert_array_equal(ds_renamed[dim].values, ds[orig].values)
+        assert ds_renamed[dim].attrs == ds[orig].attrs
+
+    # Unindexed dimension coordinates should also be renamed and indexed without warning
+    ds_unindexed = ds.drop_indexes(["nj", "ni", "olevel"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ds_unindexed_renamed = rename_cmip6(ds_unindexed)
+
+    for dim, orig in [("y", "nj"), ("x", "ni"), ("lev", "olevel")]:
+        assert dim in ds_unindexed_renamed.xindexes
+        np.testing.assert_array_equal(ds_unindexed_renamed[dim].values, ds[orig].values)
+
+    # Coordinate-less dim with an existing 1D target coordinate should swap cleanly
+    ds_existing_target = xr.Dataset(
+        {"tos": (("nj", "ni"), np.ones((4, 5)))},
+        coords={
+            "y": ("nj", np.arange(4)),
+            "x": ("ni", np.arange(5)),
+        },
+        attrs={"source_id": "test_id"},
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ds_swapped = rename_cmip6(ds_existing_target)
+
+    assert set(ds_swapped.dims) == {"y", "x"}
+    assert "y" in ds_swapped.xindexes
+    assert "x" in ds_swapped.xindexes
+
+    # Coordinate-less dim matching target with a 1D candidate coord should not warn
+    ds_cand_coord = xr.Dataset(
+        {"tos": (("x", "y"), np.ones((5, 4)))},
+        coords={"ni": ("x", np.arange(5)), "nj": ("y", np.arange(4))},
+        attrs={"source_id": "test_id"},
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ds_cand_renamed = rename_cmip6(ds_cand_coord)
+
+    assert "x" in ds_cand_renamed.xindexes
+    assert "y" in ds_cand_renamed.xindexes
+
+    # Fallback lon/lat dim with an existing 1D x/y coordinate should not warn
+    ds_lonlat_fallback = xr.Dataset(
+        {"tos": (("lat", "lon"), np.ones((4, 5)))},
+        coords={"y": ("lat", np.arange(4)), "x": ("lon", np.arange(5))},
+        attrs={"source_id": "test_id"},
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ds_fallback_renamed = rename_cmip6(ds_lonlat_fallback)
+
+    assert set(ds_fallback_renamed.dims) == {"y", "x"}
+    assert "y" in ds_fallback_renamed.xindexes
+    assert "x" in ds_fallback_renamed.xindexes
