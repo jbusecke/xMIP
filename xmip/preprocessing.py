@@ -130,6 +130,13 @@ def _swap_to_yx(da):
     return da
 
 
+def _is_unstructured(ds):
+    """True if lon and lat share a single cell dim (e.g. ICON or AWI/FESOM native grids)."""
+    if "lon" not in ds.variables or "lat" not in ds.variables:
+        return False
+    return ds["lon"].ndim == 1 and ds["lon"].dims == ds["lat"].dims
+
+
 # some of the models do not have 2d lon lats, correct that.
 def broadcast_lonlat(ds, verbose=True):
     """Some models (all `gr` grid_labels) have 1D lon lat arrays
@@ -307,14 +314,17 @@ def parse_lon_lat_bounds(ds):
 
     ds = ds.copy()
 
-    if "lat_bounds" in ds.variables:
+    # unstructured bounds are already (cell, vertex) and there is no x/y to broadcast against
+    unstructured = _is_unstructured(ds)
+
+    if "lat_bounds" in ds.variables and not unstructured:
         if "x" not in ds.lat_bounds.dims:
             lat_b = ds.coords["lat_bounds"] * xr.ones_like(ds.x)
             ds.coords["lat_bounds"] = lat_b.transpose(
                 ..., "y", "x", "bnds", missing_dims="ignore"
             )
 
-    if "lon_bounds" in ds.variables:
+    if "lon_bounds" in ds.variables and not unstructured:
         if "y" not in ds.lon_bounds.dims:
             lon_b = ds.coords["lon_bounds"] * xr.ones_like(ds.y)
             ds.coords["lon_bounds"] = lon_b.transpose(
@@ -355,7 +365,7 @@ def maybe_convert_bounds_to_vertex(ds):
     """Converts renamed lon and lat bounds into verticies, by copying
     the values into the corners. Assumes a rectangular cell."""
     ds = ds.copy()
-    if "bnds" in ds.dims:
+    if "bnds" in ds.dims and not _is_unstructured(ds):
         if "lon_bounds" in ds.variables and "lat_bounds" in ds.variables:
             if (
                 "lon_verticies" not in ds.variables
@@ -408,7 +418,7 @@ def maybe_convert_vertex_to_bounds(ds):
     on the appropriate cell face center."""
 
     ds = ds.copy()
-    if "vertex" in ds.dims:
+    if "vertex" in ds.dims and not _is_unstructured(ds):
         if "lon_verticies" in ds.variables and "lat_verticies" in ds.variables:
             if "lon_bounds" not in ds.variables and "lat_bounds" not in ds.variables:
                 lon_b = _lon_bounds_from_vertices(ds["lon_verticies"])
@@ -437,6 +447,7 @@ def sort_vertex_order(ds):
         "vertex" in ds.dims
         and "lon_verticies" in ds.variables
         and "lat_verticies" in ds.variables
+        and not _is_unstructured(ds)
     ):
         # pick a vertex in the middle of the domain, to avoid the pole areas
         x_idx = len(ds.x) // 2
